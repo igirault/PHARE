@@ -37,7 +37,7 @@ timestamps = np.linspace(0, final_time, 4)
 def simulation_kwargs(diag_dir, **kwargs):
     return dict(
         smallest_patch_size=8,
-        time_step={"mode": "adaptive", "cfl_wave": 0.8},
+        time_step={"mode": "adaptive", "cfl": 0.8},
         final_time=final_time,
         cells=cells,
         dl=dl,

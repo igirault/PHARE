@@ -17,7 +17,7 @@ ph.NO_GUI()
 full_cells = (160, 80)
 dl = (0.375, 0.375)
 Lx, Ly = (n * d for n, d in zip(full_cells, dl))
-time_step = {"mode": "adaptive", "cfl_wave": 0.8}
+time_step = {"mode": "adaptive", "cfl": 0.8}
 
 hall = True
 
