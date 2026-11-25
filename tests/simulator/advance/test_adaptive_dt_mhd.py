@@ -7,6 +7,7 @@ import pyphare.pharein as ph
 from pyphare.pharesee.hierarchy import hierarchy_from
 from pyphare.simulator.simulator import Simulator
 from tests.simulator.advance.adaptive_dt_mhd import (
+    HYPERBOLIC_LIMIT,
     CELLS,
     DL,
     AdaptiveDtMHDTestBase,
@@ -28,7 +29,7 @@ class AdaptiveDtMHDTest(AdaptiveDtMHDTestBase):
         self.check_covered_coarse_follows_fine(levels, mode, hall)
 
     def test_dt0_is_level0_stable_dt(self):
-        cfl_wave = 0.5
+        cfl_hyperbolic = 0.5
         gamma = 5.0 / 3.0
 
         def density(x, y):
@@ -45,12 +46,12 @@ class AdaptiveDtMHDTest(AdaptiveDtMHDTestBase):
             diag_dir,
             density,
             pressure,
-            time_step={"mode": "adaptive", "cfl_wave": cfl_wave},
+            time_step={"mode": "adaptive", "cfl": cfl_hyperbolic / HYPERBOLIC_LIMIT},
             final_time=1.0,
         )
 
         expected = uniform_stable_dt(
-            cfl_wave, gamma, 1.0, (0.0, 0.0, 0.0), (0.1, 0.0, 0.0), 1.0, (DL, DL)
+            cfl_hyperbolic, gamma, 1.0, (0.0, 0.0, 0.0), (0.1, 0.0, 0.0), 1.0, (DL, DL)
         )
 
         simulator = Simulator(sim)
@@ -83,7 +84,7 @@ class AdaptiveDtMHDTest(AdaptiveDtMHDTestBase):
             diag_dir,
             density,
             pressure,
-            time_step={"mode": "adaptive", "cfl_wave": 0.5},
+            time_step={"mode": "adaptive", "cfl": 0.5 / HYPERBOLIC_LIMIT},
             final_time=final_time,
             extra_diag_options={"fine_dump_lvl_max": 10},
         )
@@ -142,7 +143,7 @@ class AdaptiveDtMHDTest(AdaptiveDtMHDTestBase):
             diag_dir,
             density,
             pressure,
-            time_step={"mode": "adaptive", "cfl_wave": 0.5},
+            time_step={"mode": "adaptive", "cfl": 0.5 / HYPERBOLIC_LIMIT},
             final_time=final_time,
             extra_diag_options={"fine_dump_lvl_max": 10},
             vx=vx,

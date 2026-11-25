@@ -9,6 +9,7 @@ import numpy as np
 
 import pyphare.pharein as ph
 from pyphare import cpp
+from pyphare.pharein.stability_limits import hyperbolic_limit
 from pyphare.simulator import simulator
 from pyphare.simulator.simulator import Simulator, startMPI
 from tests.simulator import SimulatorTest
@@ -20,7 +21,10 @@ P = 0.2
 
 OUT = "phare_outputs/restart_time"
 CONSTANT = dict(time_step=0.1, time_step_nbr=6)
-ADAPTIVE = dict(time_step={"mode": "adaptive", "cfl_wave": 0.5}, final_time=1.0)
+HYPERBOLIC_LIMIT = hyperbolic_limit("WENOZ", "TVDRK3")
+ADAPTIVE = dict(
+    time_step={"mode": "adaptive", "cfl": 0.5 / HYPERBOLIC_LIMIT}, final_time=1.0
+)
 
 
 def uniform_model():
@@ -182,7 +186,7 @@ class RestartTimeTest(RecordingTest):
             with self.subTest(cfl=cfl):
                 tB = self.run_recording(
                     dict(restart_time=restart_time),
-                    time_step={"mode": "adaptive", "cfl_wave": cfl},
+                    time_step={"mode": "adaptive", "cfl": cfl / HYPERBOLIC_LIMIT},
                     final_time=2.0,
                 )
                 steps = np.diff(tB)
@@ -303,7 +307,7 @@ class RestartTimeTest(RecordingTest):
             dict(restart_time=0.009),
             diag_dir="diag_B",
             diag_timestamps=[0.009],
-            time_step={"mode": "adaptive", "cfl_wave": 0.5},
+            time_step={"mode": "adaptive", "cfl": 0.5 / HYPERBOLIC_LIMIT},
             final_time=0.009,
         )
         self.assertEqual(tB, [tA[9]])
@@ -319,7 +323,9 @@ class RestartTimeTest(RecordingTest):
         tR = self.run_recording({}, **ADAPTIVE)
         final = tR[5] + 0.5e-6 * (tR[5] - tR[4])
         t = self.run_recording(
-            {}, time_step={"mode": "adaptive", "cfl_wave": 0.5}, final_time=final
+            {},
+            time_step={"mode": "adaptive", "cfl": 0.5 / HYPERBOLIC_LIMIT},
+            final_time=final,
         )
         self.assertEqual(len(t), 6)
         self.assertEqual(t[-1], final)

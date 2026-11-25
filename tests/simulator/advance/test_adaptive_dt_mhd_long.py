@@ -5,6 +5,7 @@ from ddt import data, ddt, unpack
 
 import pyphare.pharein as ph
 from tests.simulator.advance.adaptive_dt_mhd import (
+    HYPERBOLIC_LIMIT,
     AdaptiveDtMHDTestBase,
     blast_pressure,
     box_sim,
@@ -41,7 +42,7 @@ class AdaptiveDtMHDLongTest(AdaptiveDtMHDTestBase):
             diag_dir,
             density,
             blast_pressure,
-            time_step={"mode": "adaptive", "cfl_wave": 0.5},
+            time_step={"mode": "adaptive", "cfl": 0.5 / HYPERBOLIC_LIMIT},
             final_time=final_time,
             extra_diag_options={"fine_dump_lvl_max": 10},
         )

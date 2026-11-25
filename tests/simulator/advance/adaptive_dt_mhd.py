@@ -3,12 +3,15 @@ import numpy as np
 import pyphare.core.box as boxm
 import pyphare.pharein as ph
 from pyphare.core.box import Box
+from pyphare.pharein.stability_limits import hyperbolic_limit
 from pyphare.pharesee.hierarchy import hierarchy_from
 from pyphare.simulator.simulator import Simulator
 from tests.simulator import SimulatorTest
 from tests.simulator.utilities.field_coarsening import coarsen
 
 ph.NO_GUI()
+
+HYPERBOLIC_LIMIT = hyperbolic_limit("WENOZ", "TVDRK3")
 
 CELLS = 40
 DL = 0.1
@@ -112,13 +115,13 @@ def fast_magnetosonic(gamma, rho, b_dir, b2, p):
     )
 
 
-def uniform_stable_dt(cfl_wave, gamma, rho, v, b, p, dl):
+def uniform_stable_dt(cfl_hyperbolic, gamma, rho, v, b, p, dl):
     b2 = sum(bi * bi for bi in b)
     inv_dt = sum(
         (abs(v[d]) + fast_magnetosonic(gamma, rho, b[d], b2, p)) / dl[d]
         for d in range(len(dl))
     )
-    return cfl_wave / inv_dt
+    return cfl_hyperbolic / inv_dt
 
 
 def run_steps(sim, final_time):
@@ -226,7 +229,7 @@ class AdaptiveDtMHDTestBase(SimulatorTest):
 
         if mode == "adaptive":
             time_args = dict(
-                time_step={"mode": "adaptive", "cfl_wave": 0.5},
+                time_step={"mode": "adaptive", "cfl": 0.5 / HYPERBOLIC_LIMIT},
                 final_time=final_time,
             )
         else:

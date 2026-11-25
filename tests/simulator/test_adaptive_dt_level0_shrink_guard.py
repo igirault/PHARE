@@ -6,7 +6,7 @@ import numpy as np
 
 from pyphare.simulator import simulator
 from pyphare.simulator.simulator import Simulator, startMPI
-from tests.simulator.test_adaptive_stable_dt import CFL_WAVE, AdaptiveDtCase, P
+from tests.simulator.test_adaptive_stable_dt import CFL, AdaptiveDtCase, P
 
 
 class StopOnLevel0DtShrinkTest(AdaptiveDtCase):
@@ -17,7 +17,7 @@ class StopOnLevel0DtShrinkTest(AdaptiveDtCase):
             smallest_patch_size=5,
             time_step={
                 "mode": "adaptive",
-                "cfl_wave": CFL_WAVE,
+                "cfl": CFL,
                 "level0_dt_shrink_max": 1,
             },
         )
