@@ -75,15 +75,12 @@ private:
 };
 
 
-// what a zero field gives a line kernel in place of a pointer to its values (line[k]) or of a
-// projection line (line(k))
 struct ZeroLine
 {
     NO_DISCARD constexpr double operator[](std::uint32_t) const { return 0.; }
     NO_DISCARD constexpr double operator()(std::uint32_t) const { return 0.; }
 };
 
-// field_line(field, first)[k]: the value of field k points after first along the last dimension
 template<typename Field>
 NO_DISCARD auto field_line(Field const& field, MeshIndex<Field::dimension> const& first)
 {
@@ -97,8 +94,6 @@ NO_DISCARD constexpr ZeroLine field_line(ZeroField<FieldT> const&,
     return {};
 }
 
-// project_line<GridLayout, src, dst>(field, first)(k): field projected from src to dst, k points
-// after first along the last dimension
 template<typename GridLayout, auto src, auto dst, typename Field>
 NO_DISCARD auto project_line(Field const& field, MeshIndex<Field::dimension> const& first)
 {

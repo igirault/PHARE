@@ -177,9 +177,7 @@ private:
     // Face states come from a cell pass: each cell reconstructs the values at both of its faces
     // from one stencil (Reconstruction::faces_of), and the face pass reads its left cell's
     // upper value and its right cell's lower value. The transverse B1, not cell-centred, is read
-    // from its projection to cell centres (cell_centred_). The external field b0 is not
-    // reconstructed: both states of a face take its value there, projected for the transverse
-    // components.
+    // from its projection to cell centres (cell_centred_).
     template<auto direction>
     void riemann_fluxes_(auto& ct_state, auto const& state, auto const& b0, auto& fluxes,
                          double const* const centred)

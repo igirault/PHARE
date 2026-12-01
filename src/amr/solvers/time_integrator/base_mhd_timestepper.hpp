@@ -137,7 +137,7 @@ protected:
         }
     }
 
-    // Un+1 = Un - dt div(butcher + coef F), B with the E accumulated likewise, the sources too
+    // Un+1 = Un - dt div(butcher + coef F), B with the E accumulated likewise
     void finalUpdate_(MHDModel& model, MHDStateT& state, auto& E, auto& fluxes, auto& sources,
                       double const coef, Messenger& bc, auto& level, double const newTime,
                       double const dt, bool const keepFluxes)

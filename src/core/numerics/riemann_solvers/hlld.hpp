@@ -105,7 +105,6 @@ private:
     {
         auto& [SL, SL_s, SM, SR_s, SR] = hlld_speeds;
 
-        // the star states are those of the total field
         auto const BtL = uL.totalB();
         auto const BtR = uR.totalB();
 
@@ -326,7 +325,6 @@ private:
                         get(fR));
         };
 
-        // the states hold the total energy: Etot1 is what the energy flux transports
         auto const etot1 = [](auto const& u) PHARE_LAMBDA_ALWAYS_INLINE {
             return etotToEtot1(u.P, u.B1.x, u.B1.y, u.B1.z, u.B0.x, u.B0.y, u.B0.z);
         };

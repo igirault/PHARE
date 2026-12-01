@@ -93,7 +93,7 @@ private:
 
     // The component c of E, on its edges. Its two transverse directions are d1 and d2, the ones
     // after c in cyclic order: E_c = v_d2 B_d1 - v_d1 B_d2, upwinded along those of the two that
-    // are simulated. B is the total field: B1 reconstructed to the edge, plus B0 projected there.
+    // are simulated.
     template<std::size_t c>
     void edge_electric_field_(auto& ct_state, auto& E, auto const& B, auto const& B0) const
     {
@@ -373,7 +373,6 @@ private:
         auto const *B1L = below(0, Slot::B), *B1R = above(0, Slot::B);
         auto const *v2L = below(1, Slot::v), *v2R = above(1, Slot::v);
         auto const *B2L = below(1, Slot::B), *B2R = above(1, Slot::B);
-        // slot B along d1 holds the d2 component, and the reverse
         auto const b01
             = project_line<GridLayout, Bqty[i2], Ec_qty>(B0(static_cast<Component>(d2)), first);
         auto const b02
