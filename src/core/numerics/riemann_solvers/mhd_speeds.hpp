@@ -32,7 +32,8 @@ auto compute_whistler_(auto const& invMeshSize, auto const& rho, auto const& Bdo
     return vA * (std::sqrt(1.0 + x * x) + x);
 }
 
-// the normal velocity, squared field and fast magnetosonic speed of the two states of a face
+// the normal velocity, squared total field and fast magnetosonic speed of the two states of a
+// face
 struct FaceWaves
 {
     double vL, vR, BdotBL, BdotBR, cL, cR;
@@ -55,15 +56,17 @@ struct FaceWaves
 template<auto direction>
 PHARE_ALWAYS_INLINE auto face_waves(double const gamma, auto const& uL, auto const& uR)
 {
-    auto const BdotBL = uL.B.x * uL.B.x + uL.B.y * uL.B.y + uL.B.z * uL.B.z;
-    auto const BdotBR = uR.B.x * uR.B.x + uR.B.y * uR.B.y + uR.B.z * uR.B.z;
+    auto const BL     = uL.totalB();
+    auto const BR     = uR.totalB();
+    auto const BdotBL = BL.x * BL.x + BL.y * BL.y + BL.z * BL.z;
+    auto const BdotBR = BR.x * BR.x + BR.y * BR.y + BR.z * BR.z;
 
     return FaceWaves{uL.V(direction),
                      uR.V(direction),
                      BdotBL,
                      BdotBR,
-                     compute_fast_magnetosonic_(gamma, uL.rho, uL.B(direction), BdotBL, uL.P),
-                     compute_fast_magnetosonic_(gamma, uR.rho, uR.B(direction), BdotBR, uR.P)};
+                     compute_fast_magnetosonic_(gamma, uL.rho, BL(direction), BdotBL, uL.P),
+                     compute_fast_magnetosonic_(gamma, uR.rho, BR(direction), BdotBR, uR.P)};
 }
 } // namespace PHARE::core
 

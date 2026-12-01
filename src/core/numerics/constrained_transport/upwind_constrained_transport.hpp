@@ -9,6 +9,8 @@
 #include "core/utilities/index/index.hpp"
 
 #include "core/data/ndarray/ndarray_vector.hpp"
+#include "core/data/field/zero_field.hpp"
+#include "core/models/quantities/mhd_quantities.hpp"
 #include "core/utilities/meta/for_N.hpp"
 #include "core/utilities/scratch.hpp"
 #include "core/numerics/reconstructions/stencil.hpp"
@@ -40,12 +42,13 @@ public:
     {
     }
 
-    void operator()(auto& ct_state, auto const& non_ideal_electric_state, auto& mhd_state) const
+    void operator()(auto& ct_state, auto const& non_ideal_electric_state, auto& mhd_state,
+                    auto const& B0) const
     {
-        auto& E       = mhd_state.E;
-        auto const& B = mhd_state.B;
+        auto& E        = mhd_state.E;
+        auto const& B1 = mhd_state.B1;
 
-        for_N<3>([&](auto c) { edge_electric_field_<c()>(ct_state, E, B); });
+        for_N<3>([&](auto c) { edge_electric_field_<c()>(ct_state, E, B1, B0); });
 
         if (non_ideal_electric_state.active())
         {
@@ -92,7 +95,7 @@ private:
     // after c in cyclic order: E_c = v_d2 B_d1 - v_d1 B_d2, upwinded along those of the two that
     // are simulated.
     template<std::size_t c>
-    void edge_electric_field_(auto& ct_state, auto& E, auto const& B) const
+    void edge_electric_field_(auto& ct_state, auto& E, auto const& B, auto const& B0) const
     {
         constexpr auto d1   = static_cast<Direction>((c + 1) % 3);
         constexpr auto d2   = static_cast<Direction>((c + 2) % 3);
@@ -113,7 +116,7 @@ private:
                 },
                 [&](MeshIndex<dimension> const& first, std::uint32_t const n, double const* f,
                     std::size_t const N) {
-                    two_direction_line_<d1, d2>(ct_state, Ec, first, n, f, N);
+                    two_direction_line_<d1, d2>(ct_state, Ec, B0, first, n, f, N);
                 });
         }
         else if constexpr (has1 || has2)
@@ -128,7 +131,7 @@ private:
                 },
                 [&](MeshIndex<dimension> const& first, std::uint32_t const n, double const* f,
                     std::size_t const N) {
-                    one_direction_line_<d, e>(ct_state, Ec, B, first, n, f, N);
+                    one_direction_line_<d, e>(ct_state, Ec, B, B0, first, n, f, N);
                 });
         }
         else
@@ -284,15 +287,19 @@ private:
     // through a pointer to its own line, so that the loop vectorises.
 
     // d is the only simulated direction transverse to the component, e the other one: the edge
-    // sits on the faces normal to d, whose states are used as they are, and slot 0 holds B_e
+    // sits on the faces normal to d, whose states are used as they are, and slot 0 holds B1_e
     // reconstructed along d
     template<auto d, auto e>
-    void one_direction_line_(auto& ct_state, auto& Ec, auto const& B,
+    void one_direction_line_(auto& ct_state, auto& Ec, auto const& B, auto const& B0,
                              MeshIndex<dimension> const& first, std::uint32_t const n,
                              double const* f, std::size_t const N) const
     {
         constexpr auto cd = static_cast<Component>(d);
         constexpr auto ce = static_cast<Component>(e);
+        constexpr auto id     = static_cast<std::size_t>(d);
+        constexpr auto ie     = static_cast<std::size_t>(e);
+        constexpr auto Ec_qty = MHDQuantity::E()[3 - id - ie];
+        constexpr auto Bqty   = MHDQuantity::B();
         // +1 when (component, d, e) is a cyclic permutation of (x, y, z), -1 otherwise
         constexpr double orientation
             = static_cast<std::size_t>(e) == (static_cast<std::size_t>(d) + 1) % 3 ? 1.0 : -1.0;
@@ -307,14 +314,20 @@ private:
         auto const aR    = adv_(face.aR, first);
         auto const* dL   = at_(face.dL, first);
         auto const* dR   = diffR_(face.dL, face.dR, first);
+        auto const b0d   = project_line<GridLayout, Bqty[id], Ec_qty>(B0(cd), first);
+        auto const b0e   = project_line<GridLayout, Bqty[ie], Ec_qty>(B0(ce), first);
 
         PHARE_VECTORIZE_IVDEP
         for (std::uint32_t k = 0; k < n; ++k)
         {
-            auto FL = BeL[k] * vd[k] - Bd[k] * ve[k];
-            auto FR = BeR[k] * vd[k] - Bd[k] * ve[k];
+            auto const bd  = Bd[k] + b0d(k);
+            auto const beL = BeL[k] + b0e(k);
+            auto const beR = BeR[k] + b0e(k);
 
-            double const value = -(aL[k] * FL + aR[k] * FR) + (dR[k] * BeR[k] - dL[k] * BeL[k]);
+            auto FL = beL * vd[k] - bd * ve[k];
+            auto FR = beR * vd[k] - bd * ve[k];
+
+            double const value = -(aL[k] * FL + aR[k] * FR) + (dR[k] * beR - dL[k] * beL);
 
             ec[k] = orientation * value;
         }
@@ -325,9 +338,15 @@ private:
     // transverse_states_), and the coefficients of the faces normal to each are averaged over
     // the two faces sharing the edge. Suffixes 1, 2: along d1, d2; L, R: from below, above.
     template<auto d1, auto d2>
-    void two_direction_line_(auto& ct_state, auto& Ec, MeshIndex<dimension> const& first,
-                             std::uint32_t const n, double const* f, std::size_t const N) const
+    void two_direction_line_(auto& ct_state, auto& Ec, auto const& B0,
+                             MeshIndex<dimension> const& first, std::uint32_t const n,
+                             double const* f, std::size_t const N) const
     {
+        constexpr auto i1     = static_cast<std::size_t>(d1);
+        constexpr auto i2     = static_cast<std::size_t>(d2);
+        constexpr auto Ec_qty = MHDQuantity::E()[(i1 + 2) % 3];
+        constexpr auto Bqty   = MHDQuantity::B();
+
         auto const below = [&](std::size_t along, std::size_t slot) {
             return f + 2 * (along * perDir + slot) * N;
         };
@@ -354,13 +373,20 @@ private:
         auto const *B1L = below(0, Slot::B), *B1R = above(0, Slot::B);
         auto const *v2L = below(1, Slot::v), *v2R = above(1, Slot::v);
         auto const *B2L = below(1, Slot::B), *B2R = above(1, Slot::B);
+        auto const b01
+            = project_line<GridLayout, Bqty[i2], Ec_qty>(B0(static_cast<Component>(d2)), first);
+        auto const b02
+            = project_line<GridLayout, Bqty[i1], Ec_qty>(B0(static_cast<Component>(d1)), first);
 
         PHARE_VECTORIZE_IVDEP
         for (std::uint32_t k = 0; k < n; ++k)
         {
-            ec[k] = (a2L[k] * v2L[k] * B2L[k] + a2R[k] * v2R[k] * B2R[k])
-                    - (a1L[k] * v1L[k] * B1L[k] + a1R[k] * v1R[k] * B1R[k])
-                    - (d2R[k] * B2R[k] - d2L[k] * B2L[k]) + (d1R[k] * B1R[k] - d1L[k] * B1L[k]);
+            auto const b1L = B1L[k] + b01(k), b1R = B1R[k] + b01(k);
+            auto const b2L = B2L[k] + b02(k), b2R = B2R[k] + b02(k);
+
+            ec[k] = (a2L[k] * v2L[k] * b2L + a2R[k] * v2R[k] * b2R)
+                    - (a1L[k] * v1L[k] * b1L + a1R[k] * v1R[k] * b1R)
+                    - (d2R[k] * b2R - d2L[k] * b2L) + (d1R[k] * b1R - d1L[k] * b1L);
         }
     }
 

@@ -5,6 +5,7 @@
 #include "core/numerics/ohm/ohm.hpp"
 #include "core/numerics/differential_operators.hpp"
 #include "core/data/grid/gridlayoutdefs.hpp"
+#include "core/data/field/zero_field.hpp"
 #include "core/utilities/index/index.hpp"
 #include "core/models/quantities/mhd_quantities.hpp"
 #include "core/data/vecfield/vecfield_component.hpp"
@@ -57,11 +58,11 @@ public:
     {
     }
 
-    void operator()(auto& non_ideal_electric_state, auto const& mhd_state) const
+    void operator()(auto& non_ideal_electric_state, auto const& mhd_state, auto const& B0) const
     {
         auto& E         = non_ideal_electric_state.E();
         auto const& J   = mhd_state.J;
-        auto const& B   = mhd_state.B;
+        auto const& B1  = mhd_state.B1;
         auto const& rho = mhd_state.rho;
 
         auto const& meshSize = layout_.meshSize();
@@ -90,22 +91,22 @@ public:
             if (isHyperResistive())
             {
                 if (hyper_mode == HyperMode::constant)
-                    hyper_loop_<component, HyperMode::constant>(Ec, Jc, B, rho, nu_dx2);
+                    hyper_loop_<component, HyperMode::constant>(Ec, Jc, B1, B0, rho, nu_dx2);
                 else
-                    hyper_loop_<component, HyperMode::spatial>(Ec, Jc, B, rho, nu_dx2);
+                    hyper_loop_<component, HyperMode::spatial>(Ec, Jc, B1, B0, rho, nu_dx2);
             }
 
             if (isHall())
                 layout_.evalOnBox(Ec, [&](auto&... args) {
                     MeshIndex<dimension> const idx{args...};
-                    Ec(idx) += hall_<component>(J, B, rho, idx);
+                    Ec(idx) += hall_<component>(J, B1, B0, rho, idx);
                 });
         });
     }
 
 private:
     template<auto component, HyperMode hyper>
-    void hyper_loop_(auto& Ec, auto const& Jc, auto const& B, auto const& rho,
+    void hyper_loop_(auto& Ec, auto const& Jc, auto const& B1, auto const& B0, auto const& rho,
                      double const nu_dx2) const
     {
         layout_.evalOnSpans(Ec, [&](MeshIndex<dimension> const& first, std::uint32_t const n) {
@@ -125,7 +126,7 @@ private:
                 auto const inv = layout_.inverseMeshSize(static_cast<Direction>(d()));
                 inv2[d]        = inv * inv;
             });
-            auto const coef = hyper_coef_<component, hyper>(B, rho, nu_dx2, first);
+            auto const coef = hyper_coef_<component, hyper>(B1, B0, rho, nu_dx2, first);
 
             PHARE_VECTORIZE_IVDEP
             for (std::uint32_t k = 0; k < n; ++k)
@@ -138,7 +139,8 @@ private:
         });
     }
 
-    template<auto srcJ, auto face, typename JField, typename BField, typename RhoField>
+    template<auto srcJ, auto face, typename JField, typename B1Field, typename B0Field,
+             typename RhoField>
     struct FaceProduct
     {
         using type                      = double;
@@ -146,50 +148,57 @@ private:
 
         NO_DISCARD double operator()(MeshIndex<dimension> const& p) const
         {
-            return GridLayout::template project<srcJ, face>(j, p) * b(p)
+            return GridLayout::template project<srcJ, face>(j, p) * (b1(p) + b0(p))
                    / GridLayout::template project<MHDQuantity::Scalar::rho, face>(rho, p);
         }
 
         JField const& j;
-        BField const& b;
+        B1Field const& b1;
+        B0Field const& b0;
         RhoField const& rho;
     };
 
     template<auto dst, auto srcJ, auto face>
-    static double pair_(auto const& Ja, auto const& Bb, auto const& rho, MeshIndex<dimension> idx)
+    static double pair_(auto const& Ja, auto const& B1b, auto const& B0b, auto const& rho,
+                        MeshIndex<dimension> idx)
     {
-        FaceProduct<srcJ, face, std::decay_t<decltype(Ja)>, std::decay_t<decltype(Bb)>,
-                    std::decay_t<decltype(rho)>> const product{Ja, Bb, rho};
+        FaceProduct<srcJ, face, std::decay_t<decltype(Ja)>, std::decay_t<decltype(B1b)>,
+                    std::decay_t<decltype(B0b)>, std::decay_t<decltype(rho)>> const product{
+            Ja, B1b, B0b, rho};
         return core::project<GridLayout::centering(face), GridLayout::centering(dst)>(product, idx);
     }
 
     template<auto component>
-    double hall_(auto const& J, auto const& B, auto const& rho, MeshIndex<dimension> idx) const
+    double hall_(auto const& J, auto const& B1, auto const& B0, auto const& rho,
+                 MeshIndex<dimension> idx) const
     {
         using Scalar = MHDQuantity::Scalar;
 
-        auto const& Jx = J(Component::X);
-        auto const& Jy = J(Component::Y);
-        auto const& Jz = J(Component::Z);
-        auto const& Bx = B(Component::X);
-        auto const& By = B(Component::Y);
-        auto const& Bz = B(Component::Z);
+        auto const& Jx     = J(Component::X);
+        auto const& Jy     = J(Component::Y);
+        auto const& Jz     = J(Component::Z);
+        auto const& B1x    = B1(Component::X);
+        auto const& B1y    = B1(Component::Y);
+        auto const& B1z    = B1(Component::Z);
+        decltype(auto) B0x = B0(Component::X);
+        decltype(auto) B0y = B0(Component::Y);
+        decltype(auto) B0z = B0(Component::Z);
 
         if constexpr (component == Component::X)
-            return pair_<Scalar::Ex, Scalar::Jy, Scalar::Bz>(Jy, Bz, rho, idx)
-                   - pair_<Scalar::Ex, Scalar::Jz, Scalar::By>(Jz, By, rho, idx);
+            return pair_<Scalar::Ex, Scalar::Jy, Scalar::Bz>(Jy, B1z, B0z, rho, idx)
+                   - pair_<Scalar::Ex, Scalar::Jz, Scalar::By>(Jz, B1y, B0y, rho, idx);
         else if constexpr (component == Component::Y)
-            return pair_<Scalar::Ey, Scalar::Jz, Scalar::Bx>(Jz, Bx, rho, idx)
-                   - pair_<Scalar::Ey, Scalar::Jx, Scalar::Bz>(Jx, Bz, rho, idx);
+            return pair_<Scalar::Ey, Scalar::Jz, Scalar::Bx>(Jz, B1x, B0x, rho, idx)
+                   - pair_<Scalar::Ey, Scalar::Jx, Scalar::Bz>(Jx, B1z, B0z, rho, idx);
         else
-            return pair_<Scalar::Ez, Scalar::Jx, Scalar::By>(Jx, By, rho, idx)
-                   - pair_<Scalar::Ez, Scalar::Jy, Scalar::Bx>(Jy, Bx, rho, idx);
+            return pair_<Scalar::Ez, Scalar::Jx, Scalar::By>(Jx, B1y, B0y, rho, idx)
+                   - pair_<Scalar::Ez, Scalar::Jy, Scalar::Bx>(Jy, B1x, B0x, rho, idx);
     }
 
     // the hyper-resistive coefficient on the line from `first`, as coef(k);
     // nu_dx2 = nu dx^2, dx the smallest mesh size
     template<auto component, HyperMode hyper>
-    auto hyper_coef_(auto const& B, auto const& rho, double const nu_dx2,
+    auto hyper_coef_(auto const& B1, auto const& B0, auto const& rho, double const nu_dx2,
                      MeshIndex<dimension> const& first) const
     {
         if constexpr (hyper == HyperMode::constant)
@@ -197,19 +206,23 @@ private:
         else
         {
             auto coef = [&]<auto dst>() {
-                return [bx = GridLayout::template projectLine<MHDQuantity::Scalar::Bx, dst>(
-                            B[Component::X], first),
-                        by = GridLayout::template projectLine<MHDQuantity::Scalar::By, dst>(
-                            B[Component::Y], first),
-                        bz = GridLayout::template projectLine<MHDQuantity::Scalar::Bz, dst>(
-                            B[Component::Z], first),
-                        n = GridLayout::template projectLine<MHDQuantity::Scalar::rho, dst>(rho,
-                                                                                            first),
-                        nu_dx2](std::uint32_t const k) PHARE_LAMBDA_ALWAYS_INLINE {
-                    auto const bxk = bx(k), byk = by(k), bzk = bz(k);
-                    auto const b = std::sqrt(bxk * bxk + byk * byk + bzk * bzk);
-                    return nu_dx2 * (b / n(k) + 1);
-                };
+                using Scalar = MHDQuantity::Scalar;
+                return
+                    [bx
+                     = GridLayout::template projectLine<Scalar::Bx, dst>(B1[Component::X], first),
+                     by
+                     = GridLayout::template projectLine<Scalar::By, dst>(B1[Component::Y], first),
+                     bz
+                     = GridLayout::template projectLine<Scalar::Bz, dst>(B1[Component::Z], first),
+                     b0x = project_line<GridLayout, Scalar::Bx, dst>(B0(Component::X), first),
+                     b0y = project_line<GridLayout, Scalar::By, dst>(B0(Component::Y), first),
+                     b0z = project_line<GridLayout, Scalar::Bz, dst>(B0(Component::Z), first),
+                     n   = GridLayout::template projectLine<Scalar::rho, dst>(rho, first),
+                     nu_dx2](std::uint32_t const k) PHARE_LAMBDA_ALWAYS_INLINE {
+                        auto const bxk = bx(k) + b0x(k), byk = by(k) + b0y(k), bzk = bz(k) + b0z(k);
+                        auto const b = std::sqrt(bxk * bxk + byk * byk + bzk * bzk);
+                        return nu_dx2 * (b / n(k) + 1);
+                    };
             };
 
             if constexpr (component == Component::X)

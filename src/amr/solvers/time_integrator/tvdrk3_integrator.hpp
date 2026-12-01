@@ -29,7 +29,7 @@ public:
     TVDRK3Integrator(PHARE::initializer::PHAREDict const& dict)
         : Super{dict, /*n_extra_states=*/2}
         , euler_{dict}
-        , compute_fluxes_{dict}
+        , compute_fluxes_and_sources_{dict}
     {
     }
 
@@ -37,21 +37,21 @@ public:
     // should only contain the fluxes over one time step. The accumulation over all substeps is
     // delegated to the solver.
     void operator()(MHDModel& model, Super::MHDStateT& state, Super::FluxT& fluxes,
-                    Super::Messenger& bc, Super::level_t& level, double const currentTime,
-                    double const newTime, bool const keepFluxes) override
+                    Super::SourcesT& sources, Super::Messenger& bc, Super::level_t& level,
+                    double const currentTime, double const newTime, bool const keepFluxes) override
     {
         auto& state1 = this->extra_states_[0];
         auto& state2 = this->extra_states_[1];
 
         // U1 = Euler(Un)
-        euler_(model, state, state1, fluxes, bc, level, currentTime, newTime);
+        euler_(model, state, state1, fluxes, sources, bc, level, currentTime, newTime);
 
-        this->setButcherFluxes_(model, state.E, fluxes, level, w01_ * w11_);
+        this->setButcherFluxes_(model, state.E, fluxes, sources, level, w01_ * w11_);
 
         // U1 = Euler(U1)
-        euler_(model, state1, state1, fluxes, bc, level, currentTime, newTime);
+        euler_(model, state1, state1, fluxes, sources, bc, level, currentTime, newTime);
 
-        this->accumulateButcherFluxes_(model, state1.E, fluxes, level, w01_ * w11_);
+        this->accumulateButcherFluxes_(model, state1.E, fluxes, sources, level, w01_ * w11_);
 
         // U2 = 0.75*Un + 0.25*U1 is the interior node at abscissa t_n + dt/2 (c=1/2).
         RKUtils_t{level, model}(state2, RKPair_t{w00_, state}, RKPair_t{w01_, state1});
@@ -61,14 +61,15 @@ public:
         // evaluated, single-level runs included. Only the coarse-fine part depends on stageTime,
         // where it time-interpolates at U2's own abscissa.
         double const stageTime = currentTime + 0.5 * (newTime - currentTime);
-        TimeSetter{level, model, stageTime}(state2.rho, state2.rhoV, state2.Etot, state2.B);
+        TimeSetter{level, model, stageTime}(state2.rho, state2.rhoV, state2.Etot1, state2.B1);
+        model.updateExternalField(level, stageTime);
         bc.fillStateGhosts(state2, level, stageTime);
 
         // only F(U2) is needed: the update below starts again from Un
-        compute_fluxes_(model, state2, fluxes, bc, level, newTime);
+        compute_fluxes_and_sources_(model, state2, fluxes, sources, bc, level, newTime);
 
         // Un+1 = 1/3*Un + 2/3*Euler(U2)
-        this->finalUpdate_(model, state, state2.E, fluxes, w11_, bc, level, newTime,
+        this->finalUpdate_(model, state, state2.E, fluxes, sources, w11_, bc, level, newTime,
                            newTime - currentTime, keepFluxes);
     }
 
@@ -95,7 +96,7 @@ private:
 
     Euler<FVMethodStrategy, MHDModel> euler_;
     // shares its resources with euler_
-    ComputeFluxes<FVMethodStrategy, MHDModel> compute_fluxes_;
+    ComputeFluxesAndSources<FVMethodStrategy, MHDModel> compute_fluxes_and_sources_;
 };
 
 } // namespace PHARE::solver

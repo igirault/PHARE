@@ -18,25 +18,25 @@ public:
     TVDRK2Integrator(PHARE::initializer::PHAREDict const& dict)
         : Super{dict, /*n_extra_states=*/1}
         , euler_{dict}
-        , compute_fluxes_{dict}
+        , compute_fluxes_and_sources_{dict}
     {
     }
 
     void operator()(MHDModel& model, Super::MHDStateT& state, Super::FluxT& fluxes,
-                    Super::Messenger& bc, Super::level_t& level, double const currentTime,
-                    double const newTime, bool const keepFluxes) override
+                    Super::SourcesT& sources, Super::Messenger& bc, Super::level_t& level,
+                    double const currentTime, double const newTime, bool const keepFluxes) override
     {
         auto& state1 = this->extra_states_[0];
 
         // U1 = Euler(Un)
-        euler_(model, state, state1, fluxes, bc, level, currentTime, newTime);
+        euler_(model, state, state1, fluxes, sources, bc, level, currentTime, newTime);
 
-        this->setButcherFluxes_(model, state.E, fluxes, level, w0_);
+        this->setButcherFluxes_(model, state.E, fluxes, sources, level, w0_);
 
         // only F(U1) is needed: the update below starts again from Un
-        compute_fluxes_(model, state1, fluxes, bc, level, newTime);
+        compute_fluxes_and_sources_(model, state1, fluxes, sources, bc, level, newTime);
 
-        this->finalUpdate_(model, state, state1.E, fluxes, w1_, bc, level, newTime,
+        this->finalUpdate_(model, state, state1.E, fluxes, sources, w1_, bc, level, newTime,
                            newTime - currentTime, keepFluxes);
     }
 
@@ -61,7 +61,7 @@ private:
 
     Euler<FVMethodStrategy, MHDModel> euler_;
     // shares its resources with euler_
-    ComputeFluxes<FVMethodStrategy, MHDModel> compute_fluxes_;
+    ComputeFluxesAndSources<FVMethodStrategy, MHDModel> compute_fluxes_and_sources_;
 };
 
 } // namespace PHARE::solver

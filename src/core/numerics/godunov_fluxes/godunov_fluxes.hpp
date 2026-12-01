@@ -8,6 +8,7 @@
 #include "core/utilities/scratch.hpp"
 #include "core/utilities/box/box.hpp"
 #include "core/data/ndarray/ndarray_vector.hpp"
+#include "core/data/field/zero_field.hpp"
 #include "core/utilities/index/index.hpp"
 #include "core/utilities/point/point.hpp"
 #include "core/data/grid/gridlayoutdefs.hpp"
@@ -99,9 +100,9 @@ public:
     {
     }
 
-    template<typename State, typename Fluxes>
+    template<typename State, typename VecFieldT, typename Fluxes>
     void operator()(auto& ct_state, auto const& non_ideal_electric_state, State& state,
-                    Fluxes& fluxes)
+                    VecFieldT const& b0, Fluxes& fluxes)
     {
         constexpr auto directions = getDirections<dimension>();
 
@@ -113,10 +114,10 @@ public:
         for_N<num_directions>([&](auto i) {
             constexpr Direction direction = std::get<i>(directions);
 
-            riemann_fluxes_<direction>(ct_state, state, fluxes, centred);
+            riemann_fluxes_<direction>(ct_state, state, b0, fluxes, centred);
 
             if (non_ideal_electric_state.active())
-                non_ideal_energy_flux_<direction>(non_ideal_electric_state.E(), state.B, fluxes);
+                non_ideal_energy_flux_<direction>(non_ideal_electric_state.E(), state.B1, fluxes);
         });
     }
 
@@ -143,8 +144,8 @@ private:
         return {&F0.rho, &F0.rhoV.x, &F0.rhoV.y, &F0.rhoV.z, &F0.Etot};
     }
 
-    // B projected to cell centres, one patch-shaped slot per component, shared by the
-    // directions: each reads its transverse B.
+    // B1 projected to cell centres, one patch-shaped slot per component, shared by the
+    // directions: each reads its transverse B1.
     // The face states of every direction reach the same cells, the physical ones and the
     // reconstruction's ghosts around them (primal and dual indexes start together).
     double const* cell_centred_(auto const& state, double* const scratch) const
@@ -167,7 +168,7 @@ private:
             for_N<3>([&](auto i) {
                 if constexpr (dimension > 1 || i() != 0) // a 1D Bx is normal to every face
                     project.template operator()<MHDQuantity::B()[i()]>(
-                        state.B[static_cast<Component>(i())], i());
+                        state.B1[static_cast<Component>(i())], i());
             });
         });
         return scratch;
@@ -175,10 +176,10 @@ private:
 
     // Face states come from a cell pass: each cell reconstructs the values at both of its faces
     // from one stencil (Reconstruction::faces_of), and the face pass reads its left cell's
-    // upper value and its right cell's lower value. The transverse B, not cell-centred, is read
+    // upper value and its right cell's lower value. The transverse B1, not cell-centred, is read
     // from its projection to cell centres (cell_centred_).
     template<auto direction>
-    void riemann_fluxes_(auto& ct_state, auto const& state, auto& fluxes,
+    void riemann_fluxes_(auto& ct_state, auto const& state, auto const& b0, auto& fluxes,
                          double const* const centred)
     {
         constexpr auto d          = static_cast<std::size_t>(direction);
@@ -226,11 +227,21 @@ private:
         // line so the per-face state it keeps in members (vt, uct_coefs) lives in
         // registers; it and the equations are built from one gamma, so that the total energy
         // each of them computes from the same face state is computed once.
-        auto const& Bn = state.B[static_cast<Component>(direction)];
+        auto const& Bn = state.B1[static_cast<Component>(direction)];
         auto const ct  = ct_state.template face<direction>();
+
+        constexpr auto Bqty = MHDQuantity::B();
+        constexpr auto t0   = static_cast<std::size_t>(transverse[0]);
+        constexpr auto t1   = static_cast<std::size_t>(transverse[1]);
 
         auto face_line = [&](MeshIndex<dimension> const& f0, double const* up, double const* lw) {
             double const* bn = &Bn(f0);
+
+            auto const b0n = field_line(b0(static_cast<Component>(direction)), f0);
+            auto const b0t0
+                = project_line<GridLayout, Bqty[t0], Bqty[d]>(b0(static_cast<Component>(t0)), f0);
+            auto const b0t1
+                = project_line<GridLayout, Bqty[t1], Bqty[d]>(b0(static_cast<Component>(t1)), f0);
 
             auto const fp = flux_pointers_<direction>(fluxes, f0);
             double* fRho  = fp[0];
@@ -251,8 +262,18 @@ private:
             Equations const equations{g};
             RiemannSolver_t riemann{g};
 
-            auto state_at = [&](double const* p, int k) PHARE_LAMBDA_ALWAYS_INLINE {
-                auto const B = [&]() -> PerIndexVector<double> {
+            auto b0_at = [&](int k) PHARE_LAMBDA_ALWAYS_INLINE -> PerIndexVector<double> {
+                auto const u = static_cast<std::uint32_t>(k);
+                if constexpr (direction == Direction::X)
+                    return {b0n[u], b0t0(u), b0t1(u)};
+                else if constexpr (direction == Direction::Y)
+                    return {b0t0(u), b0n[u], b0t1(u)};
+                else
+                    return {b0t0(u), b0t1(u), b0n[u]};
+            };
+            auto state_at = [&](double const* p, int k,
+                                PerIndexVector<double> const& B0) PHARE_LAMBDA_ALWAYS_INLINE {
+                auto const B1 = [&]() -> PerIndexVector<double> {
                     if constexpr (direction == Direction::X)
                         return {bn[k], p[Var::Bt0 * n + k], p[Var::Bt1 * n + k]};
                     else if constexpr (direction == Direction::Y)
@@ -262,8 +283,9 @@ private:
                 }();
                 return PerIndex{p[Var::rho * n + k],
                                 {p[Var::Vx * n + k], p[Var::Vy * n + k], p[Var::Vz * n + k]},
-                                B,
-                                p[Var::P * n + k]};
+                                B1,
+                                p[Var::P * n + k],
+                                B0};
             };
             // in 3D the constrained transport reads only the transverse components of the face
             // velocity: the normal one is not stored
@@ -296,8 +318,9 @@ private:
             PHARE_VECTORIZE_IVDEP
             for (int k = 0; k < nf; ++k)
             {
-                auto uL = state_at(up, k);
-                auto uR = state_at(lw, k);
+                auto const B0 = b0_at(k);
+                auto uL       = state_at(up, k, B0);
+                auto uR       = state_at(lw, k, B0);
 
                 auto const fL = equations.template compute<direction>(uL);
                 auto const fR = equations.template compute<direction>(uR);
@@ -334,8 +357,8 @@ private:
         }
     }
 
-    // the Poynting flux of the non-ideal E added to the energy flux through the faces normal
-    // to direction: E and B projected to the faces, as (Et x Bt) along direction with the
+    // the Poynting flux of the non-ideal E added to the Etot1 flux through the faces normal
+    // to direction: E and B1 projected to the faces, as (Et x Bt) along direction with the
     // transverse components a, b in cyclic order
     template<auto direction>
     void non_ideal_energy_flux_(auto const& E, auto const& B, auto& fluxes) const

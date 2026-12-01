@@ -67,7 +67,7 @@ private:
             apply(state.rhoV[component], statenew.rhoV[component],
                   [component](auto const& F) -> auto const& { return F.rhoV[component]; });
         });
-        apply(state.Etot, statenew.Etot, [](auto const& F) -> auto const& { return F.Etot; });
+        apply(state.Etot1, statenew.Etot1, [](auto const& F) -> auto const& { return F.Etot; });
     }
 
     GridLayout layout_;
