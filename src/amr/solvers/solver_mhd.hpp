@@ -405,6 +405,11 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
     double maxInvDt          = 0;
     bool nonFiniteCellLogged = false;
 
+    auto const floors  = mhdModel.positivityFloors;
+    auto const floored = [](double const value, double const floor) PHARE_LAMBDA_ALWAYS_INLINE {
+        return ((floor > 0.) & (value < floor)) ? floor : value;
+    };
+
     for (auto& patch : level)
     {
         auto const& layout = amr::layoutFromPatch<GridLayout>(*patch);
@@ -450,7 +455,7 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
                 PHARE_VECTORIZE_IVDEP
                 for (std::uint32_t k = 0; k < n; ++k)
                 {
-                    auto const r  = pr[k];
+                    auto const r  = floored(pr[k], floors.density);
                     auto const vx = pvx[k] / r;
                     auto const vy = pvy[k] / r;
                     auto const vz = pvz[k] / r;
@@ -463,7 +468,9 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
                     auto const by = b1y + b0yc(k);
                     auto const bz = b1z + b0zc(k);
 
-                    auto const P = core::eosEtot1ToP(gamma_, r, vx, vy, vz, b1x, b1y, b1z, pE[k]);
+                    auto const P
+                        = floored(core::eosEtot1ToP(gamma_, r, vx, vy, vz, b1x, b1y, b1z, pE[k]),
+                                  floors.pressure);
                     auto const BdotB = bx * bx + by * by + bz * bz;
 
                     std::array<double, 3> const v{vx, vy, vz};
