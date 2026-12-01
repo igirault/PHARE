@@ -708,6 +708,9 @@ class RecordingPopulator:
     def add_array_as_vector(self, path, value):
         self.written[path] = [float(v) for v in value]
 
+    def add_int(self, path, value):
+        self.written[path] = int(value)
+
 
 class TestInnerBoundary(unittest.TestCase):
     def setUp(self):
@@ -791,6 +794,40 @@ class TestInnerBoundary(unittest.TestCase):
     def test_inner_boundary_electric_field_rejects_unknown(self):
         with self.assertRaisesRegex(ValueError, "electric_field"):
             self.simulation(inner_boundary=self.body(electric_field="bogus"))
+
+    def test_inner_boundary_max_level_is_written(self):
+        sim = self.simulation(inner_boundary=self.body(max_level=2))
+        dp = RecordingPopulator()
+        sim.inner_boundary.populate_dict(dp)
+        self.assertEqual(dp.written["simulation/inner_boundary/max_level"], 2)
+
+    def test_inner_boundary_max_level_zero_is_accepted(self):
+        sim = self.simulation(inner_boundary=self.body(max_level=0))
+        self.assertEqual(sim.inner_boundary.max_level, 0)
+
+    def test_inner_boundary_max_level_absent_writes_nothing(self):
+        sim = self.simulation(inner_boundary=self.body())
+        dp = RecordingPopulator()
+        sim.inner_boundary.populate_dict(dp)
+        self.assertNotIn("simulation/inner_boundary/max_level", dp.written)
+
+    def test_restart_rejects_changed_inner_boundary_max_level(self):
+        previous = self.simulation(inner_boundary=self.body())
+        global_vars.sim = None
+        current = self.simulation(inner_boundary=self.body(max_level=2))
+        self.assertFalse(current.is_restartable_compared_to(previous))
+
+    def test_restart_accepts_same_inner_boundary_max_level(self):
+        previous = self.simulation(inner_boundary=self.body(max_level=2))
+        global_vars.sim = None
+        current = self.simulation(inner_boundary=self.body(max_level=2))
+        self.assertTrue(current.is_restartable_compared_to(previous))
+
+    def test_inner_boundary_max_level_rejects_invalid(self):
+        for bad in (-1, 1.5, 2.0, True, "1"):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(ValueError, "max_level"):
+                    self.simulation(inner_boundary=self.body(max_level=bad))
 
     def test_inner_boundary_parallel_velocity_flux_tube_is_accepted(self):
         ib = self.body(condition_type="field-aligned", parallel_velocity="flux-tube")

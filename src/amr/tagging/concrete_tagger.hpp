@@ -7,12 +7,15 @@
 
 #include "tagger.hpp"
 #include "tagger_strategy.hpp"
+#include "inner_boundary_tag_cap.hpp"
 #include "amr/physical_models/hybrid_model.hpp"
+#include "amr/physical_models/mhd_model.hpp"
 #include "amr/types/amr_types.hpp"
 
 #include <SAMRAI/pdat/CellData.h>
 
 #include <memory>
+#include <optional>
 #include <utility>
 #include <stdexcept>
 
@@ -39,8 +42,11 @@ public:
 
     void tag(IPhysicalModel& model, patch_t& patch, int tag_index);
 
+    void capInnerBoundary(InnerBoundaryTagCap const cap) { ibCap_ = cap; }
+
 private:
     std::unique_ptr<TaggerStrategy<Model>> strat_;
+    std::optional<InnerBoundaryTagCap> ibCap_;
 };
 
 
@@ -65,6 +71,13 @@ void ConcreteTagger<Model>::tag(PHARE::solver::IPhysicalModel<amr_t>& model, pat
         auto pd   = dynamic_cast<SAMRAI::pdat::CellData<int>*>(patch.getPatchData(tag_index).get());
         auto tags = pd->getPointer();
         strat_->tag(concreteModel, layout, tags);
+
+        if constexpr (solver::is_mhd_model_v<Model>)
+            if (ibCap_ && concreteModel.hasInnerBoundary()
+                && patch.getPatchLevelNumber() >= ibCap_->maxLevel)
+                clearTagsNearInnerBoundary(layout,
+                                           concreteModel.innerBoundaryManager->getGeometry(), tags,
+                                           innerBoundaryClearDistance(layout, ibCap_->tagBuffer));
 
 
         // These tags will be saved even if they are not used in diags during this advance
