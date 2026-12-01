@@ -101,6 +101,19 @@ public:
         return transverse_state_;
     }
 
+    // the face-centred fields of the faces normal to direction
+    template<auto direction>
+    auto face()
+    {
+        return face_<direction>(*this);
+    }
+
+    template<auto direction>
+    auto face() const
+    {
+        return face_<direction>(*this);
+    }
+
     template<auto direction>
     auto& getJt()
     {
@@ -113,7 +126,7 @@ public:
     }
 
     template<auto direction>
-    auto& getRhot() const
+    auto& getRhot()
     {
         if constexpr (direction == Direction::X)
             return transverse_state_[0].rhot_x;
@@ -124,44 +137,14 @@ public:
     }
 
     template<auto direction>
-    void save(auto const vt, auto const& coefs, MeshIndex<dimension> const& idx)
+    auto& getRhot() const
     {
-        auto assign_fields = [&](auto& vT, auto& aL, auto& aR, auto& dL, auto& dR) {
-            vT(Component::X)(idx) = vt.x;
-            vT(Component::Y)(idx) = vt.y;
-            vT(Component::Z)(idx) = vt.z;
-
-            aL(idx) = coefs[0];
-            aR(idx) = coefs[1];
-            dL(idx) = coefs[2];
-            dR(idx) = coefs[3];
-        };
-
         if constexpr (direction == Direction::X)
-            assign_fields(vt_x, aL_x, aR_x, dL_x, dR_x);
+            return transverse_state_[0].rhot_x;
         else if constexpr (direction == Direction::Y)
-            assign_fields(vt_y, aL_y, aR_y, dL_y, dR_y);
+            return transverse_state_[0].rhot_y;
         else if constexpr (direction == Direction::Z)
-            assign_fields(vt_z, aL_z, aR_z, dL_z, dR_z);
-    }
-
-    template<auto direction>
-    void save(auto const& vt, auto const& jt, auto const rhot, auto const& coefs,
-              MeshIndex<dimension> const& idx)
-    {
-        save<direction>(vt, coefs, idx); // vt + uct coefficients
-
-        auto& jT              = getJt<direction>();
-        jT(Component::X)(idx) = jt.x;
-        jT(Component::Y)(idx) = jt.y;
-        jT(Component::Z)(idx) = jt.z;
-
-        if constexpr (direction == Direction::X)
-            transverse_state_[0].rhot_x(idx) = rhot;
-        else if constexpr (direction == Direction::Y)
-            transverse_state_[0].rhot_y(idx) = rhot;
-        else if constexpr (direction == Direction::Z)
-            transverse_state_[0].rhot_z(idx) = rhot;
+            return transverse_state_[0].rhot_z;
     }
 
     /// those 'transverse' velocity fields are an average value on faces (hence _x,
@@ -190,6 +173,23 @@ public:
         dR_z{"dR_z", MHDQuantity::Scalar::ScalarFlux_z};
 
 private:
+    template<auto direction, typename Self>
+    static auto face_(Self& self)
+    {
+        struct Face
+        {
+            decltype((self.vt_x)) vt;
+            decltype((self.aL_x)) aL, aR, dL, dR;
+        };
+
+        if constexpr (direction == Direction::X)
+            return Face{self.vt_x, self.aL_x, self.aR_x, self.dL_x, self.dR_x};
+        else if constexpr (direction == Direction::Y)
+            return Face{self.vt_y, self.aL_y, self.aR_y, self.dL_y, self.dR_y};
+        else
+            return Face{self.vt_z, self.aL_z, self.aR_z, self.dL_z, self.dR_z};
+    }
+
     // this vector is expected to hold at most one element. This is weird, but this is the only way
     // the resource manager can handle heterogeneous runtime resources for now.
     std::vector<TransverseResistiveState> transverse_state_;
