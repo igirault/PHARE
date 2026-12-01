@@ -224,7 +224,9 @@ valid_refined_particle_nbr = {
     },
 }  # Default refined_particle_nbr per dim/interp is considered index 0 of list
 
-no_refined_particle_nbr = 0  # internal, C++-facing counterpart of no_hybrid_interp_order
+no_refined_particle_nbr = (
+    0  # internal, C++-facing counterpart of no_hybrid_interp_order
+)
 
 
 def check_refined_particle_nbr(ndim, **kwargs):
@@ -669,6 +671,13 @@ def check_mhd_parameters(**kwargs):
     return reconstruction, limiter, riemann, mhd_timestepper
 
 
+def check_positivity_floor(name, **kwargs):
+    value = float(kwargs.get(name, 0.0))
+    if not np.isfinite(value) or value < 0:
+        raise ValueError(f"Error: {name} must be finite and >= 0, got {value}")
+    return value
+
+
 def check_poynting_flux_from_ct(**kwargs):
     poynting_flux_from_ct = kwargs.get("poynting_flux_from_ct", False)
     if type(poynting_flux_from_ct) is not bool:
@@ -741,6 +750,8 @@ def checker(func):
             "riemann",
             "mhd_timestepper",
             "poynting_flux_from_ct",
+            "pressure_floor",
+            "density_floor",
             "refinement_order",
         ]
 
@@ -784,6 +795,9 @@ def checker(func):
         kwargs["periodicities"], kwargs["domain_boundaries"] = (
             boundary.resolve_boundaries(ndim, **kwargs)
         )
+
+        for floor in ("pressure_floor", "density_floor"):
+            kwargs[floor] = check_positivity_floor(floor, **kwargs)
 
         kwargs["refined_particle_nbr"] = check_refined_particle_nbr(ndim, **kwargs)
 

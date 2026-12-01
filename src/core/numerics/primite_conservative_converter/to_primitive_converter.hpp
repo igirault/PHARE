@@ -2,9 +2,14 @@
 #define PHARE_CORE_NUMERICS_TO_PRIMITIVE_CONVERTER_HPP
 
 
+#include "core/models/quantities/mhd_quantities.hpp"
+#include "core/data/grid/gridlayoutdefs.hpp"
 #include "core/utilities/index/index.hpp"
 #include "core/data/vecfield/vecfield_component.hpp"
 #include "core/numerics/primite_conservative_converter/mhd_conversion.hpp"
+#include "core/numerics/primite_conservative_converter/positivity_floors.hpp"
+
+#include <cmath>
 
 namespace PHARE::core
 {
@@ -33,12 +38,37 @@ public:
     }
 
     template<typename Field, typename VecField>
-    void operator()(double const gamma, Field& rho, VecField const& rhoV, VecField const& B1,
-                    Field& Etot1, VecField& V, Field& P) const
+    ClipCounts operator()(double const gamma, Field& rho, VecField const& rhoV, VecField const& B1,
+                          Field& Etot1, VecField& V, Field& P,
+                          PositivityFloors const& floors = {}) const
     {
+        ClipCounts counts;
+
+        if (floors.density > 0.)
+            layout_.evalOnGhostBox(rho, [&](auto&... args) {
+                MeshIndex<Field::dimension> const index{args...};
+                if (!(rho(index) >= floors.density))
+                {
+                    rho(index) = floors.density;
+                    counts.density += isInPhysicalBox_(rho, index);
+                }
+            });
+
         rhoVToVOnGhostBox(rho, rhoV, V);
 
         eosEtot1ToPOnGhostBox(gamma, rho, rhoV, B1, Etot1, P);
+
+        if (floors.pressure > 0.)
+            layout_.evalOnGhostBox(P, [&](auto&... args) {
+                MeshIndex<Field::dimension> const index{args...};
+                if (std::isfinite(P(index)) && P(index) >= floors.pressure)
+                    return;
+                P(index) = floors.pressure;
+                rewriteEtot1_(gamma, rho, V, B1, P, Etot1, index);
+                counts.pressure += isInPhysicalBox_(P, index);
+            });
+
+        return counts;
     }
 
     // used for diagnostics
@@ -59,6 +89,38 @@ public:
     }
 
 private:
+    template<typename Field>
+    bool isInPhysicalBox_(Field const& field, MeshIndex<Field::dimension> const& index) const
+    {
+        for (std::size_t d = 0; d < Field::dimension; ++d)
+        {
+            auto const dir = static_cast<Direction>(d);
+            if (index[d] < layout_.physicalStartIndex(field, dir)
+                or index[d] > layout_.physicalEndIndex(field, dir))
+                return false;
+        }
+        return true;
+    }
+
+    template<typename Field, typename VecField>
+    static void rewriteEtot1_(double const gamma, Field const& rho, VecField const& V,
+                              VecField const& B1, Field const& P, Field& Etot1,
+                              MeshIndex<Field::dimension> index)
+    {
+        auto const b1x
+            = GridLayout::template project<MHDQuantity::Scalar::Bx, MHDQuantity::Scalar::rho>(
+                B1[Component::X], index);
+        auto const b1y
+            = GridLayout::template project<MHDQuantity::Scalar::By, MHDQuantity::Scalar::rho>(
+                B1[Component::Y], index);
+        auto const b1z
+            = GridLayout::template project<MHDQuantity::Scalar::Bz, MHDQuantity::Scalar::rho>(
+                B1[Component::Z], index);
+        Etot1(index)
+            = eosPToEtot1(gamma, rho(index), V[Component::X](index), V[Component::Y](index),
+                          V[Component::Z](index), b1x, b1y, b1z, P(index));
+    }
+
     template<typename Field, typename VecField>
     static void rhoVToV_(Field& rho, VecField const& rhoV, VecField& V,
                          MeshIndex<Field::dimension> index)
@@ -90,9 +152,9 @@ private:
         auto const& B1y = B1[Component::Y];
         auto const& B1z = B1[Component::Z];
 
-        auto const vx = rhoVx(index) / rho(index);
-        auto const vy = rhoVy(index) / rho(index);
-        auto const vz = rhoVz(index) / rho(index);
+        auto const vx  = rhoVx(index) / rho(index);
+        auto const vy  = rhoVy(index) / rho(index);
+        auto const vz  = rhoVz(index) / rho(index);
         auto const b1x = GridLayout::template project<Scalar::Bx, Scalar::rho>(B1x, index);
         auto const b1y = GridLayout::template project<Scalar::By, Scalar::rho>(B1y, index);
         auto const b1z = GridLayout::template project<Scalar::Bz, Scalar::rho>(B1z, index);
