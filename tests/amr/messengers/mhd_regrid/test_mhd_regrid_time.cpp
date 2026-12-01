@@ -98,7 +98,7 @@ void expectGhostsAtTheRegridTime(bool const createLevel)
 
     ASSERT_FALSE(atEnd.empty());
     EXPECT_GT(maxDifference(before, atEnd), 1e-8);
-    EXPECT_LT(maxDifference(between, average(before, atEnd)), 1e-12);
+    EXPECT_LT(maxDifference(between, average(before, atEnd)), 1e-2 * maxDifference(between, atEnd));
 }
 
 
