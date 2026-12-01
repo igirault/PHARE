@@ -6,6 +6,7 @@
 #include "core/numerics/finite_volume_euler/finite_volume_euler.hpp"
 #include "core/numerics/constrained_transport/non_ideal_electric_field.hpp"
 #include "core/numerics/constrained_transport/upwind_constrained_transport.hpp"
+#include "core/numerics/constrained_transport/poynting_correction.hpp"
 #include "core/numerics/primite_conservative_converter/to_primitive_converter.hpp"
 
 #include "amr/resources_manager/amr_utils.hpp"
@@ -66,6 +67,9 @@ public:
     using Rec = core_type::template Rec<T>;
 
     constexpr static auto uct_coefficients = core_type::uct_coefficients;
+
+    constexpr static bool supports_poynting_flux_from_ct
+        = core_type::supports_poynting_flux_from_ct;
 
     explicit FVMethodTransformer(level_t& level, auto& model, info_type const& info)
         : level{level}
@@ -222,6 +226,39 @@ public:
 
 
 
+// Applies the CT-based magnetic energy (Poynting) correction to the energy flux.
+template<typename GridLayout, typename Model, template<typename> typename Reconstruction,
+         auto UCTCoefs>
+class PoyntingCorrectionTransformer
+{
+    using level_t   = Model::amr_types::level_t;
+    using core_type = core::PoyntingCorrection<GridLayout, Reconstruction, UCTCoefs>;
+
+public:
+    explicit PoyntingCorrectionTransformer(level_t& level, auto& model)
+        : level{level}
+        , model{model}
+    {
+    }
+
+    void operator()(auto& ct_state, auto& state, auto& fluxes)
+    {
+        auto& rm = *model.resourcesManager;
+        for (auto& patch : rm.enumerate(level, ct_state, state, fluxes))
+        {
+            auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
+            core_type poynting_correction{layout};
+            poynting_correction(ct_state, state, fluxes);
+        }
+    }
+
+    level_t& level;
+    Model& model;
+};
+
+
+
+
 template<typename Model>
 class ExternalFieldSourceTransformer
 {
@@ -322,6 +359,10 @@ struct Dispatchers : FieldEvolverDispatchers<Model>
 
     template<typename FVMethodStrategy>
     using FVMethod_t = FVMethodTransformer<Model, FVMethodStrategy>;
+
+    template<template<typename> typename Reconstruction, auto UCTCoefs>
+    using PoyntingCorrection_t
+        = PoyntingCorrectionTransformer<GridLayout, Model, Reconstruction, UCTCoefs>;
 
     using FiniteVolumeEuler_t = FiniteVolumeEulerTransformer<Model>;
 

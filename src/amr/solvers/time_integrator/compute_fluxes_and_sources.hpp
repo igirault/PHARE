@@ -34,6 +34,9 @@ class ComputeFluxesAndSources
 
     using NonIdealElectricField_t = Dispatchers_t::NonIdealElectricField_t;
 
+    using PoyntingCorrection_t
+        = Dispatchers_t::template PoyntingCorrection_t<Rec, FVMethod_t::uct_coefficients>;
+
     using ToPrimitiveConverter_t = Dispatchers_t::ToPrimitiveConverter_t;
     using ExternalFieldSource_t  = Dispatchers_t::ExternalFieldSource_t;
 
@@ -55,6 +58,11 @@ public:
         if (fVMethodInfo_.isHyperResistive() && !fVMethodInfo_.isHall())
             throw std::runtime_error(
                 "Error - hyper-resistivity (nu > 0) requires the Hall term to be enabled");
+
+        if constexpr (!FVMethod_t::supports_poynting_flux_from_ct)
+            if (fVMethodInfo_.poynting_flux_from_ct)
+                throw std::runtime_error(
+                    "Error - poynting_flux_from_ct is not available with the HLLD Riemann solver");
     }
 
     void operator()(MHDModel& model, auto& state, auto& fluxes, auto& sources, auto& bc,
@@ -77,6 +85,10 @@ public:
                                constrainedTransportInfo_}(ct_, non_ideal_electric_state_, state);
 
         bc.fillElectricGhosts(state.E, level, newTime);
+
+        if (fVMethodInfo_.poynting_flux_from_ct)
+            PoyntingCorrection_t{level, model}(ct_, state, fluxes);
+
         ExternalFieldSource_t{level, model}(state, sources);
     }
 
