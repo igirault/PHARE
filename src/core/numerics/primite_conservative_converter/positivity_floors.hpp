@@ -5,7 +5,9 @@
 
 #include "core/def.hpp"
 
+#include <array>
 #include <cstddef>
+#include <cstdlib>
 
 namespace PHARE::core
 {
@@ -35,6 +37,37 @@ struct ClipCounts
         return *this;
     }
 };
+
+namespace reconpos
+{
+    inline std::array<std::size_t, 3> counts{};
+
+    inline double frac()
+    {
+        static double const f = [] {
+            auto const env = std::getenv("PHARE_RECON_POS_FRAC");
+            return env ? std::atof(env) : 0.;
+        }();
+        return f;
+    }
+
+    inline double fracP()
+    {
+        static double const f = [] {
+            auto const env = std::getenv("PHARE_RECON_POS_FRAC_P");
+            return env ? std::atof(env) : frac();
+        }();
+        return f;
+    }
+} // namespace reconpos
+
+PHARE_ALWAYS_INLINE bool below_ratio_takes_cell(double& face, double const cell, double const ratio,
+                                                bool const active)
+{
+    bool const below = active & (face < ratio * cell);
+    face             = below ? cell : face;
+    return below;
+}
 
 PHARE_ALWAYS_INLINE void positive_or_first_order(double& faceL, double& faceR, double const cellL,
                                                  double const cellR)
