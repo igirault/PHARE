@@ -82,8 +82,7 @@ private:
         auto const PtL = uL.P + 0.5 * waves.BdotBL;
         auto const PtR = uR.P + 0.5 * waves.BdotBR;
 
-        auto const Bn = uL.B(direction); // is the same on both sides
-        // auto const Bn = (SR * uR.B(direction) - SL * uL.B(direction)) / (SR - SL);
+        auto const Bn = uL.totalB()(direction); // is the same on both sides
 
         auto const SM_numerator   = uR.rho * vR * (SR - vR) - uL.rho * vL * (SL - vL) - PtR + PtL;
         auto const SM_denominator = uR.rho * (SR - vR) - uL.rho * (SL - vL);
@@ -106,14 +105,18 @@ private:
     {
         auto& [SL, SL_s, SM, SR_s, SR] = hlld_speeds;
 
+        // the star states are those of the total field
+        auto const BtL = uL.totalB();
+        auto const BtR = uR.totalB();
+
         auto const etotL
-            = eosPToEtot(gamma_, uL.rho, uL.V.x, uL.V.y, uL.V.z, uL.B.x, uL.B.y, uL.B.z, uL.P);
+            = eosPToEtot(gamma_, uL.rho, uL.V.x, uL.V.y, uL.V.z, BtL.x, BtL.y, BtL.z, uL.P);
 
         auto const etotR
-            = eosPToEtot(gamma_, uR.rho, uR.V.x, uR.V.y, uR.V.z, uR.B.x, uR.B.y, uR.B.z, uR.P);
+            = eosPToEtot(gamma_, uR.rho, uR.V.x, uR.V.y, uR.V.z, BtR.x, BtR.y, BtR.z, uR.P);
 
-        auto const p_tot_L = uL.P + 0.5 * (uL.B.x * uL.B.x + uL.B.y * uL.B.y + uL.B.z * uL.B.z);
-        auto const p_tot_R = uR.P + 0.5 * (uR.B.x * uR.B.x + uR.B.y * uR.B.y + uR.B.z * uR.B.z);
+        auto const p_tot_L = uL.P + 0.5 * (BtL.x * BtL.x + BtL.y * BtL.y + BtL.z * BtL.z);
+        auto const p_tot_R = uR.P + 0.5 * (BtR.x * BtR.x + BtR.y * BtR.y + BtR.z * BtR.z);
 
 
         constexpr auto transverse = transverseDirections(direction);
@@ -124,7 +127,7 @@ private:
 
         auto compute_tranverse_magnetic_s_hllc = [&](auto const tdir) PHARE_LAMBDA_ALWAYS_INLINE {
             auto const Bhll
-                = (SR * uR.B(tdir) - SL * uL.B(tdir) + fL.B(tdir) - fR.B(tdir)) * inv_SRmSL;
+                = (SR * BtR(tdir) - SL * BtL(tdir) + fL.B1(tdir) - fR.B1(tdir)) * inv_SRmSL;
 
             return Bhll;
         };
@@ -137,8 +140,8 @@ private:
             auto const vn = SM;
             // this should probably not be reconstructed in the normal direction as B is already
             // face centered there
-            auto const Bn = uL.B(direction); // should be the same on both sides
-            // auto const Bn = (SR * uR.B(direction) - SL * uL.B(direction)) / (SR - SL);
+            auto const Bn = BtL(direction); // should be the same on both sides
+            // auto const Bn = (SR * BtR(direction) - SL * BtL(direction)) / (SR - SL);
 
 
             // the factor scaling both transverse components of B on one side
@@ -150,10 +153,10 @@ private:
             auto const btL = transverse_magnetic_factor(uL, SL);
             auto const btR = transverse_magnetic_factor(uR, SR);
 
-            auto Bt0L_s = uL.B(transverse[0]) * btL;
-            auto Bt1L_s = uL.B(transverse[1]) * btL;
-            auto Bt0R_s = uR.B(transverse[0]) * btR;
-            auto Bt1R_s = uR.B(transverse[1]) * btR;
+            auto Bt0L_s = BtL(transverse[0]) * btL;
+            auto Bt1L_s = BtL(transverse[1]) * btL;
+            auto Bt0R_s = BtR(transverse[0]) * btR;
+            auto Bt1R_s = BtR(transverse[1]) * btR;
 
             // | rather than ||: both comparisons always run, so neither is a branch
             bool const hllc_fallback
@@ -191,10 +194,10 @@ private:
             auto const BnL = Bn / (uL.rho * (SL - uL.V(direction)));
             auto const BnR = Bn / (uR.rho * (SR - uR.V(direction)));
 
-            auto const vt0L_s = uL.V(transverse[0]) - (Bt0L_s - uL.B(transverse[0])) * BnL;
-            auto const vt1L_s = uL.V(transverse[1]) - (Bt1L_s - uL.B(transverse[1])) * BnL;
-            auto const vt0R_s = uR.V(transverse[0]) - (Bt0R_s - uR.B(transverse[0])) * BnR;
-            auto const vt1R_s = uR.V(transverse[1]) - (Bt1R_s - uR.B(transverse[1])) * BnR;
+            auto const vt0L_s = uL.V(transverse[0]) - (Bt0L_s - BtL(transverse[0])) * BnL;
+            auto const vt1L_s = uL.V(transverse[1]) - (Bt1L_s - BtL(transverse[1])) * BnL;
+            auto const vt0R_s = uR.V(transverse[0]) - (Bt0R_s - BtR(transverse[0])) * BnR;
+            auto const vt1R_s = uR.V(transverse[1]) - (Bt1R_s - BtR(transverse[1])) * BnR;
 
 
             auto const p_tot_s
@@ -207,15 +210,15 @@ private:
             auto const EtotL_s
                 = ((SL - uL.V(direction)) * etotL - p_tot_L * uL.V(direction) + p_tot_s * SM
                    + Bn
-                         * (Bn * uL.V(direction) + uL.B(transverse[0]) * uL.V(transverse[0])
-                            + uL.B(transverse[1]) * uL.V(transverse[1])
+                         * (Bn * uL.V(direction) + BtL(transverse[0]) * uL.V(transverse[0])
+                            + BtL(transverse[1]) * uL.V(transverse[1])
                             - (Bn * vn + vt0L_s * Bt0L_s + vt1L_s * Bt1L_s)))
                   / (SL - SM);
             auto const EtotR_s
                 = ((SR - uR.V(direction)) * etotR - p_tot_R * uR.V(direction) + p_tot_s * SM
                    + Bn
-                         * (Bn * uR.V(direction) + uR.B(transverse[0]) * uR.V(transverse[0])
-                            + uR.B(transverse[1]) * uR.V(transverse[1])
+                         * (Bn * uR.V(direction) + BtR(transverse[0]) * uR.V(transverse[0])
+                            + BtR(transverse[1]) * uR.V(transverse[1])
                             - (Bn * vn + vt0R_s * Bt0R_s + vt1R_s * Bt1R_s)))
                   / (SR - SM);
 
@@ -277,10 +280,15 @@ private:
             BR_ss(transverse[0]) = Bt0_ss;
             BR_ss(transverse[1]) = Bt1_ss;
 
-            auto const uL_s  = PerIndex{rhoL_s, rhoVL_s, BL_s, EtotL_s};
-            auto const uR_s  = PerIndex{rhoR_s, rhoVR_s, BR_s, EtotR_s};
-            auto const uL_ss = PerIndex{rhoL_s, rhoVL_ss, BL_ss, EtotL_ss};
-            auto const uR_ss = PerIndex{rhoR_s, rhoVR_ss, BR_ss, EtotR_ss};
+            auto toB1 = [](auto const& Btot, auto const& B0) PHARE_LAMBDA_ALWAYS_INLINE {
+                return PerIndexVector<std::decay_t<decltype(Btot.x)>>{Btot.x - B0.x, Btot.y - B0.y,
+                                                                      Btot.z - B0.z};
+            };
+
+            auto const uL_s  = PerIndex{rhoL_s, rhoVL_s, toB1(BL_s, uL.B0), EtotL_s, uL.B0};
+            auto const uR_s  = PerIndex{rhoR_s, rhoVR_s, toB1(BR_s, uR.B0), EtotR_s, uR.B0};
+            auto const uL_ss = PerIndex{rhoL_s, rhoVL_ss, toB1(BL_ss, uL.B0), EtotL_ss, uL.B0};
+            auto const uR_ss = PerIndex{rhoR_s, rhoVR_ss, toB1(BR_ss, uR.B0), EtotR_ss, uR.B0};
 
             return then(uL_s, uL_ss, uR_ss, uR_s);
         };
@@ -318,14 +326,20 @@ private:
                         get(fR));
         };
 
+        // the states hold the total energy: Etot1 is what the energy flux transports
+        auto const etot1 = [](auto const& u) PHARE_LAMBDA_ALWAYS_INLINE {
+            return etotToEtot1(u.P, u.B1.x, u.B1.y, u.B1.z, u.B0.x, u.B0.y, u.B0.z);
+        };
+
         return PerIndex{flux([](auto const& u) PHARE_LAMBDA_ALWAYS_INLINE { return u.rho; }),
                         {flux([](auto const& u) PHARE_LAMBDA_ALWAYS_INLINE { return u.V.x; }),
                          flux([](auto const& u) PHARE_LAMBDA_ALWAYS_INLINE { return u.V.y; }),
                          flux([](auto const& u) PHARE_LAMBDA_ALWAYS_INLINE { return u.V.z; })},
-                        {flux([](auto const& u) PHARE_LAMBDA_ALWAYS_INLINE { return u.B.x; }),
-                         flux([](auto const& u) PHARE_LAMBDA_ALWAYS_INLINE { return u.B.y; }),
-                         flux([](auto const& u) PHARE_LAMBDA_ALWAYS_INLINE { return u.B.z; })},
-                        flux([](auto const& u) PHARE_LAMBDA_ALWAYS_INLINE { return u.P; })};
+                        {flux([](auto const& u) PHARE_LAMBDA_ALWAYS_INLINE { return u.B1.x; }),
+                         flux([](auto const& u) PHARE_LAMBDA_ALWAYS_INLINE { return u.B1.y; }),
+                         flux([](auto const& u) PHARE_LAMBDA_ALWAYS_INLINE { return u.B1.z; })},
+                        hlld(etot1(uL), etot1(uL_s), etot1(uL_ss), etot1(uR_ss), etot1(uR_s),
+                             etot1(uR), fL.P, fR.P)};
     }
 
     // in the hllc fallback used in idefix/pluto, they use hll averages for the magnetic field. we

@@ -28,6 +28,7 @@ class BaseMHDTimestepper
 public:
     using MHDStateT = MHDModel::state_type;
     using FluxT     = core::AllFluxes<FieldT, VecFieldT>;
+    using SourcesT  = core::MHDSources<FieldT, VecFieldT>;
     using level_t   = MHDModel::level_t;
     using Messenger = MessengerT;
 
@@ -44,6 +45,8 @@ public:
                          {"timeRhoV_fz", core::MHDQuantity::Vector::VecFlux_z},
                          {"timeEtot_fz", core::MHDQuantity::Scalar::ScalarFlux_z}}
         , butcherE_{"timeE", core::MHDQuantity::Vector::E}
+        , butcherSources_{{"timeB1_source", core::MHDQuantity::Vector::B1},
+                          {"timeEtot1_source", core::MHDQuantity::Scalar::Etot1}}
     {
         for (std::size_t i = 0; i < n_extra_states; ++i)
             extra_states_.emplace_back("state" + std::to_string(i + 1));
@@ -53,8 +56,9 @@ public:
 
     // keepFluxes: whether the step's time-integrated fluxes are read after the step (flux sum,
     // reflux): when not, the last stage's update reads them as a sum it never stores
-    virtual void operator()(MHDModel& model, MHDStateT& state, FluxT& fluxes, Messenger& bc,
-                            level_t& level, double currentTime, double newTime, bool keepFluxes)
+    virtual void operator()(MHDModel& model, MHDStateT& state, FluxT& fluxes, SourcesT& sources,
+                            Messenger& bc, level_t& level, double currentTime, double newTime,
+                            bool keepFluxes)
         = 0;
 
     virtual void registerResources(MHDModel& model)
@@ -74,20 +78,20 @@ public:
         {
             info.ghostDensity.push_back(s.rho.name());
             info.ghostMomentum.push_back(s.rhoV.name());
-            info.ghostTotalEnergy.push_back(s.Etot.name());
+            info.ghostTotalEnergy.push_back(s.Etot1.name());
             info.ghostElectric.push_back(s.E.name());
-            info.ghostMagnetic.push_back(s.B.name());
+            info.ghostMagnetic.push_back(s.B1.name());
         }
     }
 
     NO_DISCARD auto getCompileTimeResourcesViewList()
     {
-        return std::forward_as_tuple(butcherFluxes_, butcherE_);
+        return std::forward_as_tuple(butcherFluxes_, butcherE_, butcherSources_);
     }
 
     NO_DISCARD auto getCompileTimeResourcesViewList() const
     {
-        return std::forward_as_tuple(butcherFluxes_, butcherE_);
+        return std::forward_as_tuple(butcherFluxes_, butcherE_, butcherSources_);
     }
 
     NO_DISCARD std::vector<MHDStateT>& getRunTimeResourcesViewList() { return extra_states_; }
@@ -101,52 +105,64 @@ public:
 
     auto exposeFluxes() const { return std::forward_as_tuple(butcherFluxes_, butcherE_); }
 
+    auto& exposeSources() { return butcherSources_; }
+
+    auto const& exposeSources() const { return butcherSources_; }
+
 protected:
     // first stage: assigning the weighted fluxes replaces zeroing then accumulating them
-    void setButcherFluxes_(MHDModel& model, auto& E, auto& fluxes, auto& level,
+    void setButcherFluxes_(MHDModel& model, auto& E, auto& fluxes, auto& sources, auto& level,
                            double const coef = 1.0)
     {
         auto& rm = *model.resourcesManager;
-        for (auto& _ : rm.enumerate(level, butcherFluxes_, butcherE_, fluxes, E))
+        for (auto& _ :
+             rm.enumerate(level, butcherFluxes_, butcherE_, butcherSources_, fluxes, E, sources))
         {
             core::operate<core::SetEqualProduct>(butcherFluxes_, fluxes, coef);
             core::operate<core::SetEqualProduct>(butcherE_, E, coef);
+            core::operate<core::SetEqualProduct>(butcherSources_, sources, coef);
         }
     }
 
-    void accumulateButcherFluxes_(MHDModel& model, auto& E, auto& fluxes, auto& level,
-                                  double const coef = 1.0)
+    void accumulateButcherFluxes_(MHDModel& model, auto& E, auto& fluxes, auto& sources,
+                                  auto& level, double const coef = 1.0)
     {
         auto& rm = *model.resourcesManager;
-        for (auto& _ : rm.enumerate(level, butcherFluxes_, butcherE_, fluxes, E))
+        for (auto& _ :
+             rm.enumerate(level, butcherFluxes_, butcherE_, butcherSources_, fluxes, E, sources))
         {
             core::operate<core::PlusEqualsProduct>(butcherFluxes_, fluxes, coef);
             core::operate<core::PlusEqualsProduct>(butcherE_, E, coef);
+            core::operate<core::PlusEqualsProduct>(butcherSources_, sources, coef);
         }
     }
 
-    // Un+1 = Un - dt div(butcher + coef F), B with the E accumulated likewise
-    void finalUpdate_(MHDModel& model, MHDStateT& state, auto& E, auto& fluxes, double const coef,
-                      Messenger& bc, auto& level, double const newTime, double const dt,
-                      bool const keepFluxes)
+    // Un+1 = Un - dt div(butcher + coef F), B with the E accumulated likewise, the sources too
+    void finalUpdate_(MHDModel& model, MHDStateT& state, auto& E, auto& fluxes, auto& sources,
+                      double const coef, Messenger& bc, auto& level, double const newTime,
+                      double const dt, bool const keepFluxes)
     {
         auto& rm = *model.resourcesManager;
         if (keepFluxes)
         {
-            accumulateButcherFluxes_(model, E, fluxes, level, coef);
-            EulerUsingComputedFlux<MHDModel>{}(model, state, state, butcherE_, butcherFluxes_, bc,
-                                               level, newTime, dt);
+            accumulateButcherFluxes_(model, E, fluxes, sources, level, coef);
+            EulerUsingComputedFlux<MHDModel>{}(model, state, state, butcherE_, butcherFluxes_,
+                                               butcherSources_, bc, level, newTime, dt);
             return;
         }
-        for (auto& _ : rm.enumerate(level, butcherE_, E))
+        for (auto& _ : rm.enumerate(level, butcherE_, butcherSources_, E, sources))
+        {
             core::operate<core::PlusEqualsProduct>(butcherE_, E, coef);
+            core::operate<core::PlusEqualsProduct>(butcherSources_, sources, coef);
+        }
         EulerUsingComputedFlux<MHDModel>{}(model, state, state, butcherE_, butcherFluxes_, coef,
-                                           fluxes, bc, level, newTime, dt);
+                                           fluxes, butcherSources_, bc, level, newTime, dt);
     }
 
     std::vector<MHDStateT> extra_states_;
     core::AllFluxes<FieldT, VecFieldT> butcherFluxes_;
     VecFieldT butcherE_;
+    SourcesT butcherSources_;
 };
 
 

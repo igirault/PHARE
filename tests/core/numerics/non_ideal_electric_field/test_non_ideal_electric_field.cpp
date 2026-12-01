@@ -1,5 +1,6 @@
 #include "phare_core.hpp"
 #include "simulator/simulator_def.hpp"
+#include "core/data/field/zero_field.hpp"
 #include "core/utilities/box/box.hpp"
 #include "core/numerics/ampere/ampere.hpp"
 #include "core/numerics/differential_operators.hpp"
@@ -150,7 +151,7 @@ template<typename VecField, typename Field>
 struct MHDView
 {
     VecField& J;
-    VecField& B;
+    VecField& B1;
     Field& rho;
 };
 
@@ -173,7 +174,8 @@ struct NonIdealElectricFieldTest : public ::testing::Test
     {
         NonIdealState<typename Model::VecField_t> state{E.view};
         MHDView<typename Model::VecField_t, typename Model::Field_t> mhd{J.view, B.view, rho.field};
-        NonIdealElectricField<Layout>{info, layout}(state, mhd);
+        ZeroVecField<typename Model::VecField_t> const B0{MHDQuantity::Vector::B};
+        NonIdealElectricField<Layout>{info, layout}(state, mhd, B0);
     }
 
     void fillNonUniform()

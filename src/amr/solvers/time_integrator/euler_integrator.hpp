@@ -24,13 +24,13 @@ public:
     }
 
     void operator()(MHDModel& model, Super::MHDStateT& state, Super::FluxT& fluxes,
-                    Super::Messenger& bc, Super::level_t& level, double const currentTime,
-                    double const newTime, bool const keepFluxes) override
+                    Super::SourcesT& sources, Super::Messenger& bc, Super::level_t& level,
+                    double const currentTime, double const newTime, bool const keepFluxes) override
     {
-        euler_(model, state, state, fluxes, bc, level, currentTime, newTime);
+        euler_(model, state, state, fluxes, sources, bc, level, currentTime, newTime);
 
         if (keepFluxes)
-            this->setButcherFluxes_(model, state.E, fluxes, level);
+            this->setButcherFluxes_(model, state.E, fluxes, sources, level);
     }
 
     void registerResources(MHDModel& model) override

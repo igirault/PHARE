@@ -33,7 +33,8 @@ public:
         uR.to_conservative(gamma_);
 
         auto const [Frho, FrhoVx, FrhoVy, FrhoVz, FBx, FBy, FBz, FEtot]
-            = rusanov_(uL.as_tuple(), uR.as_tuple(), fL.as_tuple(), fR.as_tuple(), hydro_speed);
+            = rusanov_(uL.as_reduced_conservative_tuple(), uR.as_reduced_conservative_tuple(),
+                       fL.as_tuple(), fR.as_tuple(), hydro_speed);
 
         return PerIndex{Frho, {FrhoVx, FrhoVy, FrhoVz}, {FBx, FBy, FBz}, FEtot};
     }
