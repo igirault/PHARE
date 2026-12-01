@@ -1,8 +1,10 @@
 #ifndef CORE_NUMERICS_RIEMANN_SOLVERS_HLL_HPP
 #define CORE_NUMERICS_RIEMANN_SOLVERS_HLL_HPP
 
+#include "core/def.hpp"
 #include "core/numerics/godunov_fluxes/godunov_utils.hpp"
 #include "core/numerics/riemann_solvers/mhd_speeds.hpp"
+#include "core/numerics/riemann_solvers/uct_coefficients.hpp"
 #include <cstdlib>
 
 namespace PHARE::core
@@ -11,15 +13,20 @@ template<bool Hall>
 class HLL
 {
 public:
+    static constexpr UCTCoefficients uct_coefficients{.halfAdvective  = false,
+                                                      .equalDiffusive = true};
+
     HLL(double const gamma)
         : gamma_{gamma}
     {
     }
 
     template<auto direction>
-    auto solve(auto& uL, auto& uR, auto const& fL, auto const& fR)
+    PHARE_ALWAYS_INLINE auto solve(auto& uL, auto& uR, auto const& fL, auto const& fR)
     {
-        auto const [hydro_speedL, hydro_speedR] = hll_speeds_<direction>(uL, uR);
+        auto const [hydro_speedL, hydro_speedR] = face_waves<direction>(gamma_, uL, uR).fan();
+
+        uct_coefs_(uL, uR, hydro_speedL, hydro_speedR);
 
         uL.to_conservative(gamma_);
         uR.to_conservative(gamma_);
@@ -31,10 +38,18 @@ public:
     }
 
     template<auto direction>
-    auto solve(auto& uL, auto& uR, auto const& fL, auto const& fR, auto const& jL, auto const& jR)
+    PHARE_ALWAYS_INLINE auto solve(auto& uL, auto& uR, auto const& fL, auto const& fR,
+                                   auto const& jL, auto const& jR)
     {
-        auto const [hydro_speedL, hydro_speedR, mag_speedL, mag_speedR]
-            = hll_speeds_<direction>(uL, uR, jL, jR);
+        auto const waves                        = face_waves<direction>(gamma_, uL, uR);
+        auto const [hydro_speedL, hydro_speedR] = waves.fan();
+
+        auto cwL = 0.; // compute_whistler_(layout_.inverseMeshSize(direction), uL.rho, BdotBL);
+        auto cwR = 0.; // compute_whistler_(layout_.inverseMeshSize(direction), uR.rho, BdotBR);
+        auto const mag_speedL = std::min(waves.vL - waves.cL - cwL, waves.vR - waves.cR - cwR);
+        auto const mag_speedR = std::max(waves.vL + waves.cL + cwL, waves.vR + waves.cR + cwR);
+
+        uct_coefs_(uL, uR, jL, jR, mag_speedL, mag_speedR);
 
         uL.to_conservative(gamma_);
         uR.to_conservative(gamma_);
@@ -58,7 +73,7 @@ public:
         return PerIndex{Frho, {FrhoVx, FrhoVy, FrhoVz}, {FBx, FBy, FBz}, FEtot};
     }
 
-    auto riemann_averaging(auto const& L, auto const& R) const
+    PHARE_ALWAYS_INLINE auto riemann_averaging(auto const& L, auto const& R) const
     {
         auto const inv = 1.0 / (SR_ - SL_);
         return (SR_ * L - SL_ * R) * inv;
@@ -67,7 +82,7 @@ public:
     // the normal component is actually needed for the 1D riemann solver for E in 1D and 2D. We
     // could have an if constexpr on the dimension there, and have an extra template on the
     // direction.
-    auto vector_riemann_averaging(auto const& L, auto const& R) const
+    PHARE_ALWAYS_INLINE auto vector_riemann_averaging(auto const& L, auto const& R) const
     {
         auto const inv = 1.0 / (SR_ - SL_);
         return PerIndexVector<double>{(SR_ * L.x - SL_ * R.x) * inv, (SR_ * L.y - SL_ * R.y) * inv,
@@ -89,92 +104,35 @@ private:
     double SL_;
     double SR_;
 
-    template<auto direction>
-    auto hll_speeds_(auto const& uL, auto const& uR)
-    {
-        auto const BdotBL = uL.B.x * uL.B.x + uL.B.y * uL.B.y + uL.B.z * uL.B.z;
-        auto const BdotBR = uR.B.x * uR.B.x + uR.B.y * uR.B.y + uR.B.z * uR.B.z;
-
-        auto compute_speeds = [&](auto rhoL, auto rhoR, auto PL, auto PR, auto BdotBL, auto BdotBR,
-                                  auto VcompL, auto VcompR, auto BcompL, auto BcompR) {
-            auto cfastL = compute_fast_magnetosonic_(gamma_, uL.rho, BcompL, BdotBL, uL.P);
-            auto cfastR = compute_fast_magnetosonic_(gamma_, uR.rho, BcompR, BdotBR, uR.P);
-            auto SL     = std::min({VcompL - cfastL, VcompR - cfastR});
-            auto SR     = std::max({VcompL + cfastL, VcompR + cfastR});
-
-            uct_coefs_(uL, uR, SL, SR);
-
-            return std::make_tuple(SL, SR);
-        };
-
-        if constexpr (direction == Direction::X)
-            return compute_speeds(uL.rho, uR.rho, uL.P, uR.P, BdotBL, BdotBR, uL.V.x, uR.V.x,
-                                  uL.B.x, uR.B.x);
-        else if constexpr (direction == Direction::Y)
-            return compute_speeds(uL.rho, uR.rho, uL.P, uR.P, BdotBL, BdotBR, uL.V.y, uR.V.y,
-                                  uL.B.y, uR.B.y);
-        else if constexpr (direction == Direction::Z)
-            return compute_speeds(uL.rho, uR.rho, uL.P, uR.P, BdotBL, BdotBR, uL.V.z, uR.V.z,
-                                  uL.B.z, uR.B.z);
-    }
-
-    template<auto direction>
-    auto hll_speeds_(auto const& uL, auto const& uR, auto const& jL, auto const& jR)
-    {
-        auto const BdotBL = uL.B.x * uL.B.x + uL.B.y * uL.B.y + uL.B.z * uL.B.z;
-        auto const BdotBR = uR.B.x * uR.B.x + uR.B.y * uR.B.y + uR.B.z * uR.B.z;
-
-        auto compute_speeds = [&](auto rhoL, auto rhoR, auto PL, auto PR, auto BdotBL, auto BdotBR,
-                                  auto VcompL, auto VcompR, auto BcompL, auto BcompR) {
-            auto cfastL = compute_fast_magnetosonic_(gamma_, uL.rho, BcompL, BdotBL, uL.P);
-            auto cfastR = compute_fast_magnetosonic_(gamma_, uR.rho, BcompR, BdotBR, uR.P);
-            auto SL     = std::min({VcompL - cfastL, VcompR - cfastR});
-            auto SR     = std::max({VcompL + cfastL, VcompR + cfastR});
-
-            auto cwL = 0.; // compute_whistler_(layout_.inverseMeshSize(direction), uL.rho, BdotBL);
-            auto cwR = 0.; // compute_whistler_(layout_.inverseMeshSize(direction), uR.rho, BdotBR);
-            auto SLb = std::min({VcompL - cfastL - cwL, VcompR - cfastR - cwR});
-            auto SRb = std::max({VcompL + cfastL + cwL, VcompR + cfastR + cwR});
-            uct_coefs_(uL, uR, jL, jR, SLb, SRb);
-
-            return std::make_tuple(SL, SR, SLb, SRb);
-        };
-
-        if constexpr (direction == Direction::X)
-            return compute_speeds(uL.rho, uR.rho, uL.P, uR.P, BdotBL, BdotBR, uL.V.x, uR.V.x,
-                                  uL.B.x, uR.B.x);
-        else if constexpr (direction == Direction::Y)
-            return compute_speeds(uL.rho, uR.rho, uL.P, uR.P, BdotBL, BdotBR, uL.V.y, uR.V.y,
-                                  uL.B.y, uR.B.y);
-        else if constexpr (direction == Direction::Z)
-            return compute_speeds(uL.rho, uR.rho, uL.P, uR.P, BdotBL, BdotBR, uL.V.z, uR.V.z,
-                                  uL.B.z, uR.B.z);
-    }
-
-    auto hll_(auto const& uL, auto const& uR, auto const& fL, auto const& fR, auto const& SL,
-              auto const& SR) const
+    PHARE_ALWAYS_INLINE auto hll_(auto const& uL, auto const& uR, auto const& fL, auto const& fR,
+                                  auto const& SL, auto const& SR) const
     {
         auto constexpr N_elements = std::tuple_size_v<std::decay_t<decltype(uL)>>;
 
-        auto hll = [&](auto const ul, auto const ur, auto const fl, auto const fr) {
-            if (SL > 0.0)
-                return fl;
-            else if (SR < 0.0)
-                return fr;
-            else
-                return (SR * fl - SL * fr + SL * SR * (ur - ul)) / (SR - SL);
-        };
+        // with speeds clipped at zero the HLL average reduces to the upwind flux on supersonic
+        // faces, so one shared reciprocal replaces a branch and a divide per variable
+        auto const sl  = std::min(0.0, SL);
+        auto const sr  = std::max(0.0, SR);
+        auto const inv = 1.0 / (sr - sl);
+        auto hll       = [&](auto const ul, auto const ur, auto const fl, auto const fr)
+                       PHARE_LAMBDA_ALWAYS_INLINE {
+                           return (sr * fl - sl * fr + sl * sr * (ur - ul)) * inv;
+                       };
 
-        return for_N<N_elements, for_N_R_mode::make_tuple>([&](auto i) {
-            return hll(std::get<i>(uL), std::get<i>(uR), std::get<i>(fL), std::get<i>(fR));
-        });
+        // a direct pack expansion: a generic for_N here is left out of line in the face loop,
+        // which then stays scalar
+        return [&]<std::size_t... i>(std::index_sequence<i...>) PHARE_LAMBDA_ALWAYS_INLINE {
+            return std::make_tuple(
+                hll(std::get<i>(uL), std::get<i>(uR), std::get<i>(fL), std::get<i>(fR))...);
+        }(std::make_index_sequence<N_elements>{});
     }
 
     // this is different from the mignone et al. 2021 formulation, but the same as in the idefix
     // code (Lesur et al. 2023). We could also consider computing the transverse speeds in the uct
     // instead of here (that would allow us to have the exact formulation of Mignone et al. 2021 for
     // vt, at the cost of genericity).
-    void uct_coefs_(auto const& uL, auto const& uR, auto const SL, auto const SR)
+    PHARE_ALWAYS_INLINE void uct_coefs_(auto const& uL, auto const& uR, auto const SL,
+                                        auto const SR)
     {
         // clipped speeds (Mignone & Del Zanna 2021, Eqs. 14 and 32): a supersonic face takes the
         // upwind state instead of extrapolating
@@ -191,8 +149,8 @@ private:
         vt = vector_riemann_averaging(uL.V, uR.V);
     }
 
-    void uct_coefs_(auto const& uL, auto const& uR, auto const& jL, auto const& jR, auto const SL,
-                    auto const SR)
+    PHARE_ALWAYS_INLINE void uct_coefs_(auto const& uL, auto const& uR, auto const& jL,
+                                        auto const& jR, auto const SL, auto const SR)
     {
         uct_coefs_(uL, uR, SL, SR);
 
