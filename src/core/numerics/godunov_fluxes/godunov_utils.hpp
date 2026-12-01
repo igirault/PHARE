@@ -113,6 +113,13 @@ struct PerIndex
         P   = Etot;
     }
 
+    auto as_hydro_conservative_tuple() const
+    {
+        return std::make_tuple(rho, V.x, V.y, V.z, B1.x, B1.y, B1.z,
+                               etotToEtot1(P, B1.x, B1.y, B1.z, B0.x, B0.y, B0.z)
+                                   - magneticEnergy(B1.x, B1.y, B1.z));
+    }
+
     template<typename T>
     PerIndex& operator=(PerIndex<T> const& other)
     {

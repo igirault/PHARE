@@ -63,10 +63,13 @@ auto getGrow(int const nghosts)
 struct GodunovInfo : public NonIdealInfo
 {
     double const gamma;
+    bool const poynting_flux_from_ct;
 
     GodunovInfo static FROM(initializer::PHAREDict const& dict)
     {
-        return {{NonIdealInfo::FROM(dict)}, dict["heat_capacity_ratio"].template to<double>()};
+        return {{NonIdealInfo::FROM(dict)},
+                dict["heat_capacity_ratio"].template to<double>(),
+                cppdict::get_value(dict, "poynting_flux_from_ct", false)};
     }
 };
 
@@ -91,6 +94,9 @@ public:
     // the upwind coefficients the face pass stores for the constrained transport
     constexpr static UCTCoefficients uct_coefficients = RiemannSolver::uct_coefficients;
 
+    constexpr static bool supports_poynting_flux_from_ct
+        = RiemannSolver::supports_poynting_flux_from_ct;
+
     static_assert(GridLayout::options.field_ghost_width >= Reconstruction_t::nghosts + 1,
                   "MHD ghost width too small for the reconstruction stencil plus ampere's layer");
 
@@ -104,6 +110,18 @@ public:
     void operator()(auto& ct_state, auto const& non_ideal_electric_state, State& state,
                     VecFieldT const& b0, Fluxes& fluxes)
     {
+        if constexpr (supports_poynting_flux_from_ct)
+            if (poynting_flux_from_ct)
+                return fluxes_<true>(ct_state, non_ideal_electric_state, state, b0, fluxes);
+
+        fluxes_<false>(ct_state, non_ideal_electric_state, state, b0, fluxes);
+    }
+
+private:
+    template<bool poynting_flux_from_ct, typename State, typename VecFieldT, typename Fluxes>
+    void fluxes_(auto& ct_state, auto const& non_ideal_electric_state, State& state,
+                 VecFieldT const& b0, Fluxes& fluxes)
+    {
         constexpr auto directions = getDirections<dimension>();
 
         constexpr auto num_directions = std::tuple_size_v<std::decay_t<decltype(directions)>>;
@@ -114,14 +132,15 @@ public:
         for_N<num_directions>([&](auto i) {
             constexpr Direction direction = std::get<i>(directions);
 
-            riemann_fluxes_<direction>(ct_state, state, b0, fluxes, centred);
+            riemann_fluxes_<direction, poynting_flux_from_ct>(ct_state, state, b0, fluxes, centred);
 
-            if (non_ideal_electric_state.active())
-                non_ideal_energy_flux_<direction>(non_ideal_electric_state.E(), state.B1, fluxes);
+            if constexpr (!poynting_flux_from_ct)
+                if (non_ideal_electric_state.active())
+                    non_ideal_energy_flux_<direction>(non_ideal_electric_state.E(), state.B1,
+                                                      fluxes);
         });
     }
 
-private:
     constexpr static int nghosts = Reconstruction_t::nghosts;
 
     // the reconstructed variables, in their order in a line buffer: the cell-centred ones, then
@@ -178,7 +197,7 @@ private:
     // from one stencil (Reconstruction::faces_of), and the face pass reads its left cell's
     // upper value and its right cell's lower value. The transverse B1, not cell-centred, is read
     // from its projection to cell centres (cell_centred_).
-    template<auto direction>
+    template<auto direction, bool poynting_flux_from_ct>
     void riemann_fluxes_(auto& ct_state, auto const& state, auto const& b0, auto& fluxes,
                          double const* const centred)
     {
@@ -322,10 +341,13 @@ private:
                 auto uL       = state_at(up, k, B0);
                 auto uR       = state_at(lw, k, B0);
 
-                auto const fL = equations.template compute<direction>(uL);
-                auto const fR = equations.template compute<direction>(uR);
+                auto const fL = equations.template compute<direction, poynting_flux_from_ct>(uL);
+                auto const fR = equations.template compute<direction, poynting_flux_from_ct>(uR);
 
-                store(k, riemann.template solve<direction>(uL, uR, fL, fR));
+                if constexpr (poynting_flux_from_ct)
+                    store(k, riemann.template solve<direction, true>(uL, uR, fL, fR));
+                else
+                    store(k, riemann.template solve<direction>(uL, uR, fL, fR));
             }
         };
 
