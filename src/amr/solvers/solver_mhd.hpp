@@ -9,6 +9,7 @@
 #include "amr/solvers/time_integrator/euler_using_computed_flux.hpp"
 
 #include "core/errors.hpp"
+#include "core/inner_boundary/inner_boundary_defs.hpp"
 #include "core/logger.hpp"
 #include "core/models/quantities/mhd_quantities.hpp"
 #include "core/numerics/godunov_fluxes/godunov_utils.hpp"
@@ -410,11 +411,7 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
         return ((floor > 0.) & (value < floor)) ? floor : value;
     };
 
-    for (auto& patch : level)
-    {
-        auto const& layout = amr::layoutFromPatch<GridLayout>(*patch);
-        auto _ = mhdModel.resourcesManager->setOnPatch(*patch, rho, rhoV, B1, Etot1, external);
-
+    auto scanPatch = [&](GridLayout const& layout, auto const& evolvedAt) {
         auto const meshSize = layout.meshSize();
 
         double invdx2 = 0;
@@ -501,8 +498,11 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
                     invDtl[k]
                         = ((P >= 0) & (r > 0)) ? invDt : std::numeric_limits<double>::quiet_NaN();
                 }
+                auto const evolved = evolvedAt(first);
                 for (std::uint32_t k = 0; k < n; ++k)
                 {
+                    if (!evolved(k))
+                        continue;
                     if (!std::isfinite(invDtl[k]))
                     {
                         if (!nonFiniteCellLogged)
@@ -549,6 +549,27 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
                 }
             });
         });
+    };
+
+    auto& rm = *mhdModel.resourcesManager;
+    if (mhdModel.hasInnerBoundary())
+    {
+        auto& ibm = *mhdModel.innerBoundaryManager;
+        for (auto& patch : rm.enumerate(level, rho, rhoV, B1, Etot1, external, ibm))
+        {
+            auto const& cellStatus = ibm.getMeshData().cellStatusField();
+            scanPatch(amr::layoutFromPatch<GridLayout>(*patch), [&](auto const& first) {
+                double const* status = &cellStatus(first);
+                return [status](std::uint32_t const k) {
+                    return status[k] != core::toDouble(core::ElemStatus::Inactive);
+                };
+            });
+        }
+    }
+    else
+    {
+        for (auto& patch : rm.enumerate(level, rho, rhoV, B1, Etot1, external))
+            scanPatch(amr::layoutFromPatch<GridLayout>(*patch), core::UpdateAllCells{});
     }
 
     if (nonFiniteCellLogged)
