@@ -14,7 +14,6 @@ namespace PHARE::core
 {
 
 
-template<bool Hall>
 class HLLD
 {
 public:
@@ -35,24 +34,7 @@ public:
         return fluxes_<direction>(uL, uR, fL, fR, hlld_speeds);
     }
 
-    template<auto direction>
-    PHARE_ALWAYS_INLINE auto solve(auto& uL, auto& uR, auto const& fL, auto const& fR,
-                                   auto const& jL, auto const& jR)
-    {
-        auto hlld_speeds = hlld_speeds_<direction>(uL, uR);
-
-        uct_coefs_<direction>(uL, uR, jL, jR, hlld_speeds);
-
-        return fluxes_<direction>(uL, uR, fL, fR, hlld_speeds);
-    }
-
     // using HLL averages here following PLUTO and Idefix implementation
-    auto riemann_averaging(auto const& L, auto const& R) const
-    {
-        auto const inv = 1.0 / (SR_ - SL_);
-        return (SR_ * L - SL_ * R) * inv;
-    }
-
     auto vector_riemann_averaging(auto const& L, auto const& R) const
     {
         auto const inv = 1.0 / (SR_ - SL_);
@@ -62,9 +44,6 @@ public:
 
     std::array<double, 4> uct_coefs;
     PerIndexVector<double> vt{std::nan(""), std::nan(""), std::nan("")};
-
-    PerIndexVector<double> jt{std::nan(""), std::nan(""), std::nan("")};
-    double rhot{std::nan("")};
 
 private:
     double const gamma_;
@@ -385,17 +364,6 @@ private:
             = fallback ? hll_d : 0.5 * (nuR - nu_s) * xiR + 0.5 * (std::abs(SR_s) - nu_s * SR_s);
 
         vt = vector_riemann_averaging(uL.V, uR.V);
-    }
-
-    template<auto direction>
-    PHARE_ALWAYS_INLINE void uct_coefs_(auto const& uL, auto const& uR, auto const& jL,
-                                        auto const& jR, auto const& hlld_speeds)
-    {
-        uct_coefs_<direction>(uL, uR, hlld_speeds);
-
-        jt = vector_riemann_averaging(jL, jR);
-
-        rhot = riemann_averaging(uL.rho, uR.rho);
     }
 };
 } // namespace PHARE::core

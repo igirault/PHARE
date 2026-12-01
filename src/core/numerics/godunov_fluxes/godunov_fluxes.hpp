@@ -98,13 +98,11 @@ public:
     explicit Godunov(GodunovInfo const& info, GridLayout const& layout)
         : Super{info}
         , layout_{layout}
-        , is_resistive_{info.isResistive()}
-        , is_hyper_resistive_{info.isHyperResistive()}
     {
     }
 
     template<typename State, typename Fluxes>
-    void operator()(auto& ct_state, auto const& dissipative_electric_state, State& state,
+    void operator()(auto& ct_state, auto const& non_ideal_electric_state, State& state,
                     Fluxes& fluxes)
     {
         constexpr auto directions = getDirections<dimension>();
@@ -119,27 +117,23 @@ public:
 
             riemann_fluxes_<direction>(ct_state, state, fluxes, centred);
 
-            if (is_resistive_ || is_hyper_resistive_)
-                dissipative_energy_flux_<direction>(dissipative_electric_state.E(), state.B,
-                                                    fluxes);
+            if (non_ideal_electric_state.active())
+                non_ideal_energy_flux_<direction>(non_ideal_electric_state.E(), state.B, fluxes);
         });
     }
-
-    bool isResistive() const { return is_resistive_; }
-    bool isHyperResistive() const { return is_hyper_resistive_; }
 
 private:
     constexpr static int nghosts = Reconstruction_t::nghosts;
 
     // the reconstructed variables, in their order in a line buffer: the cell-centred ones, then
-    // the transverse B and, with Hall, J, read from their projection to cell centres
+    // the transverse B, read from its projection to cell centres
     struct Var
     {
-        enum : std::size_t { rho, Vx, Vy, Vz, P, Bt0, Bt1, Jx, Jy, Jz };
+        enum : std::size_t { rho, Vx, Vy, Vz, P, Bt0, Bt1 };
     };
-    constexpr static std::size_t nRec = Hall ? 10 : 7;
+    constexpr static std::size_t nRec = 7;
 
-    constexpr static std::size_t nCentred = Hall ? 6 : 3;
+    constexpr static std::size_t nCentred = 3;
 
     // the face loop's flux outputs, fetched out of line: when GCC sees how these pointers
     // derive from the fluxes, the face loop it builds runs markedly slower (clang is unaffected)
@@ -151,8 +145,8 @@ private:
         return {&F0.rho, &F0.rhoV.x, &F0.rhoV.y, &F0.rhoV.z, &F0.Etot};
     }
 
-    // B and, with Hall, J projected to cell centres, one patch-shaped slot per component
-    // (Bx By Bz, then Jx Jy Jz), shared by the directions: each reads its transverse B and J.
+    // B projected to cell centres, one patch-shaped slot per component, shared by the
+    // directions: each reads its transverse B.
     // The face states of every direction reach the same cells, the physical ones and the
     // reconstruction's ghosts around them (primal and dual indexes start together).
     double const* cell_centred_(auto const& state, double* const scratch) const
@@ -177,19 +171,14 @@ private:
                     project.template operator()<MHDQuantity::B()[i()]>(
                         state.B[static_cast<Component>(i())], i());
             });
-            if constexpr (Hall)
-                for_N<3>([&](auto i) {
-                    project.template operator()<MHDQuantity::J()[i()]>(
-                        state.J[static_cast<Component>(i())], 3 + i());
-                });
         });
         return scratch;
     }
 
     // Face states come from a cell pass: each cell reconstructs the values at both of its faces
     // from one stencil (Reconstruction::faces_of), and the face pass reads its left cell's
-    // upper value and its right cell's lower value. Fields that are not cell-centred (transverse
-    // B, J) are read from their projection to cell centres (cell_centred_).
+    // upper value and its right cell's lower value. The transverse B, not cell-centred, is read
+    // from its projection to cell centres (cell_centred_).
     template<auto direction>
     void riemann_fluxes_(auto& ct_state, auto const& state, auto& fluxes,
                          double const* const centred)
@@ -223,9 +212,7 @@ private:
         src[Var::P]   = state.P.data();
         src[Var::Bt0] = centred + static_cast<std::size_t>(transverse[0]) * N;
         src[Var::Bt1] = centred + static_cast<std::size_t>(transverse[1]) * N;
-        if constexpr (Hall)
-            for (std::size_t c = 0; c < 3; ++c)
-                src[Var::Jx + c] = centred + (3 + c) * N;
+
         auto const stride = stride_along(shape, d); // all arrays share shape
         auto cell_line    = [&](MeshIndex<dimension> const& c, double* line) {
             auto const o = NdArrayViewer<dimension>::idx(shape, c);
@@ -238,7 +225,7 @@ private:
         // values of its left cells (up) and the lower values of its right cells (lw). Every array
         // is read and written through a pointer to the line start, so consecutive faces are
         // consecutive elements whatever each array's shape. The Riemann solver is local to the
-        // line so the per-face state it keeps in members (vt, jt, rhot, uct_coefs) lives in
+        // line so the per-face state it keeps in members (vt, uct_coefs) lives in
         // registers; it and the equations are built from one gamma, so that the total energy
         // each of them computes from the same face state is computed once.
         auto const& Bn = state.B[static_cast<Component>(direction)];
@@ -280,12 +267,8 @@ private:
                                 B,
                                 p[Var::P * n + k]};
             };
-            auto current_at = [&](double const* p, int k) PHARE_LAMBDA_ALWAYS_INLINE {
-                return PerIndexVector<double>{p[Var::Jx * n + k], p[Var::Jy * n + k],
-                                              p[Var::Jz * n + k]};
-            };
             // in 3D the constrained transport reads only the transverse components of the face
-            // velocity (and Hall current): the normal one is not stored
+            // velocity: the normal one is not stored
             constexpr bool storeX = dimension < 3 || direction != Direction::X;
             constexpr bool storeY = dimension < 3 || direction != Direction::Y;
             constexpr bool storeZ = dimension < 3 || direction != Direction::Z;
@@ -312,48 +295,16 @@ private:
                     dRp[k] = riemann.uct_coefs[3];
             };
 
-            if constexpr (Hall)
+            PHARE_VECTORIZE_IVDEP
+            for (int k = 0; k < nf; ++k)
             {
-                auto& jT     = ct_state.template getJt<direction>();
-                double* jtx  = &jT[Component::X](f0);
-                double* jty  = &jT[Component::Y](f0);
-                double* jtz  = &jT[Component::Z](f0);
-                double* rhot = &ct_state.template getRhot<direction>()(f0);
+                auto uL = state_at(up, k);
+                auto uR = state_at(lw, k);
 
-                PHARE_VECTORIZE_IVDEP
-                for (int k = 0; k < nf; ++k)
-                {
-                    auto uL       = state_at(up, k);
-                    auto uR       = state_at(lw, k);
-                    auto const jL = current_at(up, k);
-                    auto const jR = current_at(lw, k);
+                auto const fL = equations.template compute<direction>(uL);
+                auto const fR = equations.template compute<direction>(uR);
 
-                    auto const fL = equations.template compute<direction>(uL, jL);
-                    auto const fR = equations.template compute<direction>(uR, jR);
-
-                    store(k, riemann.template solve<direction>(uL, uR, fL, fR, jL, jR));
-                    if constexpr (storeX)
-                        jtx[k] = riemann.jt.x;
-                    if constexpr (storeY)
-                        jty[k] = riemann.jt.y;
-                    if constexpr (storeZ)
-                        jtz[k] = riemann.jt.z;
-                    rhot[k] = riemann.rhot;
-                }
-            }
-            else
-            {
-                PHARE_VECTORIZE_IVDEP
-                for (int k = 0; k < nf; ++k)
-                {
-                    auto uL = state_at(up, k);
-                    auto uR = state_at(lw, k);
-
-                    auto const fL = equations.template compute<direction>(uL);
-                    auto const fR = equations.template compute<direction>(uR);
-
-                    store(k, riemann.template solve<direction>(uL, uR, fL, fR));
-                }
+                store(k, riemann.template solve<direction>(uL, uR, fL, fR));
             }
         };
 
@@ -385,11 +336,11 @@ private:
         }
     }
 
-    // the Poynting flux of the dissipative E added to the energy flux through the faces normal
+    // the Poynting flux of the non-ideal E added to the energy flux through the faces normal
     // to direction: E and B projected to the faces, as (Et x Bt) along direction with the
     // transverse components a, b in cyclic order
     template<auto direction>
-    void dissipative_energy_flux_(auto const& E, auto const& B, auto& fluxes) const
+    void non_ideal_energy_flux_(auto const& E, auto const& B, auto& fluxes) const
     {
         constexpr auto d        = static_cast<std::size_t>(direction);
         constexpr std::size_t a = (d + 1) % 3, b = (d + 2) % 3;
@@ -419,8 +370,6 @@ private:
     }
 
     GridLayout layout_;
-    bool const is_resistive_;
-    bool const is_hyper_resistive_;
 };
 
 } // namespace PHARE::core
