@@ -161,6 +161,18 @@ private:
         return true;
     }
 
+    template<auto direction>
+    static PerIndexVector<double> ordered_(double const normal, double const first,
+                                           double const second)
+    {
+        if constexpr (direction == Direction::X)
+            return {normal, first, second};
+        else if constexpr (direction == Direction::Y)
+            return {first, normal, second};
+        else
+            return {first, second, normal};
+    }
+
     template<typename Rec, bool poynting_flux_from_ct>
     void recompute_listed_fluxes_(auto& ct_state, auto const& non_ideal_electric_state,
                                   auto const& meshData, auto& state, auto const& b0, auto& fluxes,
@@ -225,19 +237,10 @@ private:
                 double const b0t0 = GridLayout::template project<Bqty[t0], Bqty[d]>(b0(ct0), idx);
                 double const b0t1 = GridLayout::template project<Bqty[t1], Bqty[d]>(b0(ct1), idx);
 
-                auto const ordered
-                    = [](double const n, double const a, double const b) -> PerIndexVector<double> {
-                    if constexpr (direction == Direction::X)
-                        return {n, a, b};
-                    else if constexpr (direction == Direction::Y)
-                        return {a, n, b};
-                    else
-                        return {a, b, n};
-                };
-                auto const B0 = ordered(b0n, b0t0, b0t1);
+                auto const B0 = ordered_<direction>(b0n, b0t0, b0t1);
 
-                PerIndex uL{rhoL, {VxL, VyL, VzL}, ordered(bn, bt0L, bt1L), PL, B0};
-                PerIndex uR{rhoR, {VxR, VyR, VzR}, ordered(bn, bt0R, bt1R), PR, B0};
+                PerIndex uL{rhoL, {VxL, VyL, VzL}, ordered_<direction>(bn, bt0L, bt1L), PL, B0};
+                PerIndex uR{rhoR, {VxR, VyR, VzR}, ordered_<direction>(bn, bt0R, bt1R), PR, B0};
 
                 auto const fL = equations.template compute<direction, poynting_flux_from_ct>(uL);
                 auto const fR = equations.template compute<direction, poynting_flux_from_ct>(uR);
