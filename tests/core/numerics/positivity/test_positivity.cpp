@@ -143,7 +143,7 @@ TEST(PositivityFloors, floorsOffChangeNothing)
 
 TEST(ReconstructionPositivity, faceStatesFallBackToTheCellsWhenOneIsNotPositive)
 {
-    for (auto const [faceL, faceR] :
+    for (auto const& [faceL, faceR] :
          {std::pair{-1., 3.}, std::pair{2., 0.}, std::pair{-1., -3.}, std::pair{std::nan(""), 3.}})
     {
         double L = faceL, R = faceR;
