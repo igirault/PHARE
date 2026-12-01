@@ -95,12 +95,14 @@ class AdaptiveTimeStepper(TimeStepper):
     level0_dt_shrink_max: int = LEVEL0_DT_SHRINK_MAX_DEFAULT
     limits: dict = field(default_factory=_unit_limits)
 
-    def set_scheme(self, reconstruction, integrator, hall):
-        hyperbolic = stability_limits.hyperbolic_limit(reconstruction, integrator)
+    def set_scheme(self, reconstruction, integrator, hall, poynting_flux_from_ct=False):
+        hyperbolic = stability_limits.hyperbolic_limit(
+            reconstruction, integrator, poynting_flux_from_ct
+        )
         if hyperbolic is None:
             raise ValueError(
                 f"Error: adaptive time_step has no stable step for the {reconstruction} "
-                f"reconstruction with {integrator}, use TVDRK2, TVDRK3 or SSPRK4_5"
+                f"reconstruction with {integrator}, use TVDRK3 or SSPRK4_5"
             )
         whistler = stability_limits.whistler_limit(integrator)
         if hall and whistler is None:
