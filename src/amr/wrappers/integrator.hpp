@@ -10,6 +10,7 @@
 #include "mpi/mpi_utils.hpp"
 #include "phare_mpi.hpp" // IWYU pragma: keep
 
+#include "amr/amr_constants.hpp"
 #include "amr/load_balancing/coarsest_rebalance_check.hpp"
 #include "amr/load_balancing/load_balancer_details.hpp"
 #include "amr/wrappers/regrid_cadence.hpp"
@@ -206,8 +207,13 @@ Integrator<_dimension>::Integrator(
         }
 
         if (clustering_type == "tile")
+        {
+            std::shared_ptr<SAMRAI::tbox::Database> tileDB
+                = std::make_shared<SAMRAI::tbox::MemoryDatabase>("Tiledb");
+            tileDB->putIntegerVector("tile_size", std::vector<int>(dimension, TILE_SIZE));
             return std::make_shared<SAMRAI::mesh::TileClustering>(
-                SAMRAI::tbox::Dimension{dimension});
+                SAMRAI::tbox::Dimension{dimension}, tileDB);
+        }
 
         throw std::runtime_error(std::string{"Unknown clustering type "} + clustering_type);
     }();
