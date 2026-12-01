@@ -848,7 +848,9 @@ def checker(func):
         if "MHDModel" in kwargs["model_options"] and isinstance(
             kwargs["time_stepper"], timestepper.AdaptiveTimeStepper
         ):
-            kwargs["time_stepper"].set_scheme(reconstruction, mhd_timestepper, hall)
+            kwargs["time_stepper"].set_scheme(
+                reconstruction, mhd_timestepper, hall, kwargs["poynting_flux_from_ct"]
+            )
 
         kwargs["refinement_order"] = check_refinement_operator(**kwargs)
 
