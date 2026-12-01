@@ -72,6 +72,9 @@ _HYBRID_KEYS = {
     "EM_B0_x": "B0x",
     "EM_B0_y": "B0y",
     "EM_B0_z": "B0z",
+    "EM_B1_x": "B1x",
+    "EM_B1_y": "B1y",
+    "EM_B1_z": "B1z",
     "EM_E_x": "Ex",
     "EM_E_y": "Ey",
     "EM_E_z": "Ez",
@@ -106,6 +109,9 @@ _MHD_KEYS = {
     "EM_B0_x": "B0x",
     "EM_B0_y": "B0y",
     "EM_B0_z": "B0z",
+    "EM_B1_x": "B1x",
+    "EM_B1_y": "B1y",
+    "EM_B1_z": "B1z",
     "EM_E_x": "Ex",
     "EM_E_y": "Ey",
     "EM_E_z": "Ez",
@@ -125,7 +131,7 @@ _B_DATASETS = ("EM_B_x", "EM_B_y", "EM_B_z")
 
 
 def file_model(dataset_names, interp_order) -> str:
-    """"mhd" or "hybrid", from the dataset names first: the MHD files of a coupled
+    """ "mhd" or "hybrid", from the dataset names first: the MHD files of a coupled
     hybrid+MHD run carry interpOrder too. B and E (same names in both models) fall back
     to interpOrder (absent: MHD)."""
     mhd_only = _MHD_KEYS.keys() - _HYBRID_KEYS.keys()
@@ -215,9 +221,7 @@ def plan_coalesced(offsets, nbytes, gap=COALESCE_GAP):
 def _crop(arr, g, nn, dual):
     """Sub-array of the raw patch array needed for nodes 0..nn-1: one ghost cell
     on each dual side (the layer next to the domain), no ghost on primal axes."""
-    sl = tuple(
-        slice(g - 1, g + n) if d else slice(g, g + n) for n, d in zip(nn, dual)
-    )
+    sl = tuple(slice(g - 1, g + n) if d else slice(g, g + n) for n, d in zip(nn, dual))
     return arr[sl]
 
 
@@ -281,7 +285,9 @@ def yee_current(B, g, ncells, dl):
     dim = len(ncells)
     out = []
     for a in range(3):
-        shape = tuple(int(n) + 2 * g + (0 if d == a else 1) for d, n in enumerate(ncells))
+        shape = tuple(
+            int(n) + 2 * g + (0 if d == a else 1) for d, n in enumerate(ncells)
+        )
         b, c = (a + 1) % 3, (a + 2) % 3
         terms = [(1.0, b, c)] if b < dim else []
         if c < dim:
@@ -291,7 +297,9 @@ def yee_current(B, g, ncells, dl):
             continue
         J = np.full(shape, np.nan)
         deriv_axes = {t[1] for t in terms}
-        region = tuple(slice(1, -1) if d in deriv_axes else slice(None) for d in range(dim))
+        region = tuple(
+            slice(1, -1) if d in deriv_axes else slice(None) for d in range(dim)
+        )
         acc = None
         for sign, axis, comp in terms:
             src = B[comp]
@@ -402,6 +410,8 @@ _OPEN_ATTEMPTS = 3  # header walks tried while dumps keep growing the file
 
 class _FileGrew(Exception):
     """A time header lies past the size recorded at the stat (a dump just completed)."""
+
+
 INDEX_CACHE_TIMES = 32  # in-memory indexes kept per file (least recently used evicted)
 
 
@@ -458,11 +468,15 @@ class H5Backend:
     every dataset or a run identifier written by the writer.
     """
 
-    def __init__(self, path, *, nthreads=None, raw_io=None, prefetch="auto", identity=None):
+    def __init__(
+        self, path, *, nthreads=None, raw_io=None, prefetch="auto", identity=None
+    ):
         if identity is not None:  # reopened from spec(): the same file, possibly grown
             check_identity(rawio.FileIdentity(*identity), str(path))
         self._identity = file_identity(str(path))
-        self._opened = self._identity  # the time addresses in memory describe this state
+        self._opened = (
+            self._identity
+        )  # the time addresses in memory describe this state
         self._path = self._identity[0]
         if nthreads is None:
             nthreads = rawio.io_threads()
@@ -474,7 +488,9 @@ class H5Backend:
             raise ValueError(f"prefetch={prefetch!r}: use 'auto', 'never' or 'walk'")
         self._prefetch_mode = prefetch
         self._lock = threading.Lock()
-        self._indexes = OrderedDict()  # time key -> _CachedTime, at most INDEX_CACHE_TIMES
+        self._indexes = (
+            OrderedDict()
+        )  # time key -> _CachedTime, at most INDEX_CACHE_TIMES
         # time key -> (digest, prints, print offsets) of every time ever indexed, kept after
         # the index is evicted so that a rewrite is still detected (see _revalidate)
         self._validation = {}
@@ -521,7 +537,9 @@ class H5Backend:
             if isinstance(layout, bytes):
                 layout = layout.decode()
             if str(layout) != "yee":
-                raise FormatError(f"{path}: layoutType={layout!r}, only 'yee' is supported")
+                raise FormatError(
+                    f"{path}: layoutType={layout!r}, only 'yee' is supported"
+                )
             if "t" not in f:
                 raise FormatError(f"{path}: no group /t; not a phareh5 field file")
             tg = h5py.h5g.open(f.id, b"t")
@@ -532,7 +550,9 @@ class H5Backend:
             try:
                 values = np.array([float(k) for k in keys], dtype=np.float64)
             except ValueError as e:
-                raise FormatError(f"{path}: time group name not a number ({e})") from None
+                raise FormatError(
+                    f"{path}: time group name not a number ({e})"
+                ) from None
             order = np.argsort(values, kind="stable")
             self._time_keys = [keys[i] for i in order]
             self._times = values[order]
@@ -565,16 +585,28 @@ class H5Backend:
         size = self._identity[2]
         if any(a >= size for a in self._time_addr.values()):
             raise _FileGrew  # a dump completed after the stat: __init__ walks again
-        sorted_addr = np.array(sorted(self._time_addr.values()) + [size], dtype=np.int64)
+        sorted_addr = np.array(
+            sorted(self._time_addr.values()) + [size], dtype=np.int64
+        )
         self._region = {}
         for key, a in self._time_addr.items():
             nxt = sorted_addr[np.searchsorted(sorted_addr, a, side="right")]
             self._region[key] = (a, int(max(nxt, a)))
 
-        known = {"cell_width", "dimension", "domain_box", "interpOrder", "layoutType", "origin",
-                 "periodicities"}
-        extra = {k: (v.decode() if isinstance(v, bytes) else v) for k, v in attrs.items()
-                 if k not in known}
+        known = {
+            "cell_width",
+            "dimension",
+            "domain_box",
+            "interpOrder",
+            "layoutType",
+            "origin",
+            "periodicities",
+        }
+        extra = {
+            k: (v.decode() if isinstance(v, bytes) else v)
+            for k, v in attrs.items()
+            if k not in known
+        }
         quantity = os.path.splitext(os.path.basename(path))[0]
         dtype = np.dtype(dtypes[0]).newbyteorder("=")
         raw = "on" if self._raw_io else "off"
@@ -616,7 +648,9 @@ class H5Backend:
                         dsets = [n.decode() for n in dnames]
                         dtypes = [h5py.h5d.open(pg, n).dtype for n in dnames]
                         return dsets, dtypes
-        raise FormatError(f"{self._path}: no patch with datasets in any time; empty file?")
+        raise FormatError(
+            f"{self._path}: no patch with datasets in any time; empty file?"
+        )
 
     def meta(self) -> FileMeta:
         """FileMeta of the file (read at open, no I/O)."""
@@ -629,8 +663,15 @@ class H5Backend:
     def spec(self) -> tuple:
         """Picklable recipe: ``open_backend(spec[1], **spec[2])`` reopens the file and
         raises PhareseeFileChanged if it was replaced or shrunk in between."""
-        return ("phareh5", self._path, {"raw_io": self._raw_io, "prefetch": self._prefetch_mode,
-                                        "identity": tuple(self._identity)})
+        return (
+            "phareh5",
+            self._path,
+            {
+                "raw_io": self._raw_io,
+                "prefetch": self._prefetch_mode,
+                "identity": tuple(self._identity),
+            },
+        )
 
     # ------------------------------------------------------------------ times
     def time_key(self, time) -> str:
@@ -755,7 +796,9 @@ class H5Backend:
         with self._lock:
             cached = dict(self._indexes)
             seen = dict(self._validation)
-        with _open_h5(self._path) as f:  # a failed open or read is raised, nothing stamped
+        with _open_h5(
+            self._path
+        ) as f:  # a failed open or read is raised, nothing stamped
             tg = h5py.h5g.open(f.id, b"t")
             addrs = {}
             for key in seen:
@@ -764,9 +807,11 @@ class H5Backend:
                 except KeyError:
                     addrs[key] = None
         for key, (digest, prints, offsets) in seen.items():
-            same = (addrs.get(key) == self._time_addr[key]
-                    and self._time_digest(key) == digest
-                    and self._fingerprint_at(offsets) == prints)
+            same = (
+                addrs.get(key) == self._time_addr[key]
+                and self._time_digest(key) == digest
+                and self._fingerprint_at(offsets) == prints
+            )
             if same and key in cached:
                 same = self._same_offsets(key, cached[key].levels)
             if not same:
@@ -777,7 +822,9 @@ class H5Backend:
                 raise self._rewritten
             for key, got in cached.items():  # what was checked above, not what another
                 if self._indexes.get(key) is got:  # thread stored meanwhile
-                    self._indexes[key] = _CachedTime(got.levels, sig, got.digest, got.prints)
+                    self._indexes[key] = _CachedTime(
+                        got.levels, sig, got.digest, got.prints
+                    )
             self._identity = now
 
     # "dataset offsets re-read" is done on a sample (first and last patch of
@@ -816,14 +863,18 @@ class H5Backend:
             self._check_time_address(key)
         if got is not None:
             # the file was modified since this index was made: an append keeps it valid
-            if (self._time_digest(key) != got.digest
-                    or not self._same_offsets(key, got.levels)
-                    or self._fingerprint(got.levels) != got.prints):
+            if (
+                self._time_digest(key) != got.digest
+                or not self._same_offsets(key, got.levels)
+                or self._fingerprint(got.levels) != got.prints
+            ):
                 self._mark_rewritten(f"the patches or the data of time {key} differ")
             entry = _CachedTime(got.levels, sig, got.digest, got.prints)
         else:
             levels = self._build_level_indexes(key)
-            entry = _CachedTime(levels, sig, self._time_digest(key), self._fingerprint(levels))
+            entry = _CachedTime(
+                levels, sig, self._time_digest(key), self._fingerprint(levels)
+            )
             old = self._validation.get(key)  # index evicted: compare with what it was
             if modified and old is not None and old[:2] != (entry.digest, entry.prints):
                 self._mark_rewritten(f"the patches or the data of time {key} differ")
@@ -834,8 +885,11 @@ class H5Backend:
             self._indexes.move_to_end(key)
             while len(self._indexes) > INDEX_CACHE_TIMES:
                 self._indexes.popitem(last=False)
-            self._validation[key] = (entry.digest, entry.prints,
-                                     self._print_offsets(entry.levels))
+            self._validation[key] = (
+                entry.digest,
+                entry.prints,
+                self._print_offsets(entry.levels),
+            )
             self._identity = now  # grown or modified, but what was used is unchanged
         return entry.levels
 
@@ -866,12 +920,19 @@ class H5Backend:
             tables = self._walk(key)
             if digest is not None:
                 indexcache.store(
-                    self._path, inode, cache_key, addr, digest, self._tables_to_arrays(tables)
+                    self._path,
+                    inode,
+                    cache_key,
+                    addr,
+                    digest,
+                    self._tables_to_arrays(tables),
                 )
         levels = {}
         for lvl, (lower, upper, table) in tables.items():
             if lower.shape[0] > 0:
-                levels[lvl] = LevelIndex(level=lvl, lower=lower, upper=upper, payload=table)
+                levels[lvl] = LevelIndex(
+                    level=lvl, lower=lower, upper=upper, payload=table
+                )
         return levels
 
     def _walk(self, key) -> dict:
@@ -1083,7 +1144,9 @@ class H5Backend:
     def time_nbytes(self, time) -> int:
         """Bytes of all datasets of all levels at `time` (from the index)."""
         key = self.time_key(time)
-        return int(sum(li.payload.nbytes.sum() for li in self._level_indexes(key).values()))
+        return int(
+            sum(li.payload.nbytes.sum() for li in self._level_indexes(key).values())
+        )
 
     # ------------------------------------------------------------------ prefetch
     def prefetch(self, time) -> float:
@@ -1122,14 +1185,18 @@ class H5Backend:
         dst = np.asarray(dst_start, dtype=np.int64).reshape(-1)
         npatch = li.lower.shape[0]
         if ids.size != dst.size:
-            raise ValueError(f"file_ids ({ids.size}) and dst_start ({dst.size}) differ in length")
+            raise ValueError(
+                f"file_ids ({ids.size}) and dst_start ({dst.size}) differ in length"
+            )
         if ids.size and (ids.min() < 0 or ids.max() >= npatch):
             raise IndexError(f"file_ids out of range [0, {npatch}) at level {li.level}")
         if dst.size and dst.min() < 0:
             raise ValueError(f"dst_start must be >= 0, got {int(dst.min())}")
         missing = [n for n in names if n not in out]
         if missing:
-            raise KeyError(f"out has no buffer for components {missing}; expected {names}")
+            raise KeyError(
+                f"out has no buffer for components {missing}; expected {names}"
+            )
         nn = li.upper[ids] - li.lower[ids] + 2
         need = int((dst + np.prod(nn, axis=1)).max(initial=0))
         for n in names:
@@ -1174,7 +1241,9 @@ class H5Backend:
             size = int(np.prod(n))
             for c, name in zip(comps, names):
                 view = out[name][dst[k] : dst[k] + size].reshape(tuple(n), order="F")
-                yee_to_nodes(raw[c], int(table.ghosts[c, ids[k]]), n, self._dual[c], view)
+                yee_to_nodes(
+                    raw[c], int(table.ghosts[c, ids[k]]), n, self._dual[c], view
+                )
 
         self._read_patches(key, li, ids, comps, convert)
 
@@ -1196,10 +1265,14 @@ class H5Backend:
             return None
         ids = np.array([int(file_id)], dtype=np.int64)
         if not 0 <= ids[0] < li.lower.shape[0]:
-            raise IndexError(f"file_id {int(file_id)} out of range [0, {li.lower.shape[0]}) "
-                             f"at level {level}")
+            raise IndexError(
+                f"file_id {int(file_id)} out of range [0, {li.lower.shape[0]}) "
+                f"at level {level}"
+            )
         got = []
-        self._read_patches(key, li, ids, [c], lambda k, raw: got.append(np.array(raw[c])))
+        self._read_patches(
+            key, li, ids, [c], lambda k, raw: got.append(np.array(raw[c]))
+        )
         return got[0]
 
     def read_derived(self, kind, time, level, file_ids, out, dst_start) -> None:
@@ -1244,7 +1317,8 @@ class H5Backend:
             size = int(np.prod(n))
             g = int(table.ghosts[0, ids[k]])
             views = [
-                out[name][dst[k] : dst[k] + size].reshape(tuple(n), order="F") for name in names
+                out[name][dst[k] : dst[k] + size].reshape(tuple(n), order="F")
+                for name in names
             ]
             if kind == "J_yee":
                 J = yee_current(raw, g, n - 1, dl)
@@ -1325,7 +1399,9 @@ class H5Backend:
                     buf, pos, future = current
                     future.result()
                     p0, p1 = cuts[b], cuts[b + 1]
-                    self._read_fallbacks(key, table, ids, comps, offset, pos, buf, p0, p1)
+                    self._read_fallbacks(
+                        key, table, ids, comps, offset, pos, buf, p0, p1
+                    )
                     for k in range(p0, p1):
                         raw = [None] * ncomp
                         i = ids[k]
@@ -1357,14 +1433,23 @@ class H5Backend:
         pos[raw] = rpos
         pos[~raw] = total + np.cumsum(fb_sizes) - fb_sizes
         future = coord.submit(
-            rawio.read_ranges, fd, starts, stops - starts, buf[:total],
-            nthreads=self._nthreads, executor=pool,
+            rawio.read_ranges,
+            fd,
+            starts,
+            stops - starts,
+            buf[:total],
+            nthreads=self._nthreads,
+            executor=pool,
         )
         return buf, pos, future
 
     def _read_fallbacks(self, key, table, ids, comps, offset, pos, buf, p0, p1):
         """h5py read_direct of the datasets of patches p0..p1 that were not read raw."""
-        raw = (offset[:, p0:p1] >= 0) if self._raw_io else np.zeros((len(comps), p1 - p0), bool)
+        raw = (
+            (offset[:, p0:p1] >= 0)
+            if self._raw_io
+            else np.zeros((len(comps), p1 - p0), bool)
+        )
         todo = np.argwhere(~raw)
         if todo.size == 0:
             return
@@ -1372,9 +1457,13 @@ class H5Backend:
             for j, kk in todo:
                 c = comps[j]
                 i = ids[p0 + kk]
-                path = f"t/{key}/pl{table.level}/{table.patch_name(i)}/{table.datasets[c]}"
+                path = (
+                    f"t/{key}/pl{table.level}/{table.patch_name(i)}/{table.datasets[c]}"
+                )
                 arr = np.ndarray(
-                    tuple(table.shape[c, i]), dtype=table.dtypes[c], buffer=buf,
+                    tuple(table.shape[c, i]),
+                    dtype=table.dtypes[c],
+                    buffer=buf,
                     offset=int(pos[j, kk]),
                 )
                 f[path].read_direct(arr)

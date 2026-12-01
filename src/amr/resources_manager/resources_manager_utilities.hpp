@@ -2,6 +2,7 @@
 #define PHARE_AMR_TOOLS_RESOURCES_MANAGER_UTILITIES_HPP
 
 #include "resources_meta.hpp"
+#include "ghost_elem_resource.hpp"
 
 #include <string>
 #include <vector>
@@ -22,6 +23,8 @@ namespace amr
                 return typename ResourceManager::template UserTensorField_t<ResourceView::rank>{};
             else if constexpr (IsParticlesResource<ResourceView>)
                 return typename ResourceManager::template UserParticle_t<ResourceView>{};
+            else if constexpr (IsGhostElemPackResource<ResourceView>)
+                return typename ResourceManager::template UserGhostElem_t<ResourceView>{};
             else if constexpr (IsFieldResource<ResourceView>)
                 return typename ResourceManager::UserField_t{};
             else
@@ -37,6 +40,8 @@ namespace amr
                 return std::make_shared<typename type::variable_type>(view.name(),
                                                                       view.physicalQuantity());
             else if constexpr (IsParticlesResource<ResourceView>)
+                return std::make_shared<typename type::variable_type>(view.name());
+            else if constexpr (IsGhostElemPackResource<ResourceView>)
                 return std::make_shared<typename type::variable_type>(view.name());
             else if constexpr (IsFieldResource<ResourceView>)
                 return std::make_shared<typename type::variable_type>(view.name(),

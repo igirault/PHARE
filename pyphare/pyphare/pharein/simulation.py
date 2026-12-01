@@ -8,6 +8,7 @@ from ..core import phare_utilities
 from ..core.box import Box
 from . import boundary, global_vars, timestepper
 from .tagging import resolve_tagging
+from .inner_boundary import resolve_inner_boundary
 
 # ------------------------------------------------------------------------------
 
@@ -706,6 +707,9 @@ def check_refinement_operator(**kwargs):
 # ------------------------------------------------------------------------------
 
 
+# ------------------------------------------------------------------------------
+
+
 def checker(func):
     def wrapper(simulation_object, **kwargs_in):
         accepted_keywords = [
@@ -753,6 +757,7 @@ def checker(func):
             "pressure_floor",
             "density_floor",
             "refinement_order",
+            "inner_boundary",
         ]
 
         kwargs = deepcopy(kwargs_in)  # local copy - dictionaries are weird
@@ -796,6 +801,7 @@ def checker(func):
             boundary.resolve_boundaries(ndim, **kwargs)
         )
 
+        kwargs["inner_boundary"] = resolve_inner_boundary(ndim, **kwargs)
         for floor in ("pressure_floor", "density_floor"):
             kwargs[floor] = check_positivity_floor(floor, **kwargs)
 
