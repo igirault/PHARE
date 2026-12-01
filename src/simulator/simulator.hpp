@@ -377,6 +377,12 @@ void Simulator<opts>::mhd_init(initializer::PHAREDict const& dict)
         {
             auto mhdTagger_ = amr::TaggerFactory<MHDModel>::make(
                 dict["simulation"]["AMR"]["refinement"]["tagging"]);
+            if (dict["simulation"].contains("inner_boundary")
+                && dict["simulation"]["inner_boundary"].contains("max_level"))
+                dynamic_cast<amr::ConcreteTagger<MHDModel>&>(*mhdTagger_)
+                    .capInnerBoundary(
+                        {dict["simulation"]["inner_boundary"]["max_level"].template to<int>(),
+                         dict["simulation"]["AMR"]["tag_buffer"].template to<int>()});
             multiphysInteg_->registerTagger(0, maxMHDLevel_ - 1, std::move(mhdTagger_));
         }
     }

@@ -5,6 +5,7 @@
 
 #include "phare_mpi.hpp" // IWYU pragma: keep
 #include "mpi/mpi_utils.hpp"
+#include "amr/amr_constants.hpp"
 
 
 #include <SAMRAI/mesh/BalanceUtilities.h>
@@ -188,8 +189,13 @@ Integrator<_dimension>::Integrator(
         }
 
         if (clustering_type == "tile")
+        {
+            std::shared_ptr<SAMRAI::tbox::Database> tileDB
+                = std::make_shared<SAMRAI::tbox::MemoryDatabase>("Tiledb");
+            tileDB->putIntegerVector("tile_size", std::vector<int>(dimension, TILE_SIZE));
             return std::make_shared<SAMRAI::mesh::TileClustering>(
-                SAMRAI::tbox::Dimension{dimension});
+                SAMRAI::tbox::Dimension{dimension}, tileDB);
+        }
 
         throw std::runtime_error(std::string{"Unknown clustering type "} + clustering_type);
     }();

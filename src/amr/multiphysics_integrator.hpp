@@ -26,6 +26,9 @@
 #include "SAMRAI/tbox/RestartManager.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <iomanip>
 #include <limits>
@@ -607,6 +610,7 @@ namespace solver
                 throw std::runtime_error("Error - regridAdvance must be False and is True");
 
             auto iLevel = level->getLevelNumber();
+            auto const profileStepStart = std::chrono::steady_clock::now();
 
             if (iLevel == 0 && !(newTime > currentTime))
             {
@@ -666,16 +670,20 @@ namespace solver
 
             load_balancer_manager_->estimate(*level, model);
 
-            if (!isAdaptive_)
-                return levelDts_.at(iLevel);
+            auto const nextDt = [&]() {
+                if (!isAdaptive_)
+                    return levelDts_.at(iLevel);
 
-            if (iLevel == 0)
-                return newTime - currentTime;
+                if (iLevel == 0)
+                    return newTime - currentTime;
 
-            auto const coarseDt
-                = subcycleEndTimes_.at(iLevel - 1) - subcycleStartTimes_.at(iLevel - 1);
-            levelDts_.at(iLevel) = levelStableDt_(iLevel, *level, newTime);
-            return std::min(coarseDt, levelDts_[iLevel]);
+                auto const coarseDt
+                    = subcycleEndTimes_.at(iLevel - 1) - subcycleStartTimes_.at(iLevel - 1);
+                levelDts_.at(iLevel) = levelStableDt_(iLevel, *level, newTime);
+                return std::min(coarseDt, levelDts_[iLevel]);
+            }();
+            profile_(iLevel, *level, newTime, newTime - currentTime, profileStepStart);
+            return nextDt;
         }
 
 
@@ -791,6 +799,73 @@ namespace solver
         int const level0DtShrinkMax_;    //!< limit on the level 0 dt decrease during the run
         double firstLevel0Dt_ = std::numeric_limits<double>::quiet_NaN(); //!< first L0 stable dt
 
+        struct LevelProfile_
+        {
+            std::size_t steps = 0;
+            std::size_t cells = 0;
+            int patches       = 0;
+            double wall       = 0.;
+            double dt         = 0.;
+            double dtMin      = std::numeric_limits<double>::max();
+            double cellSteps  = 0.;
+            double time       = 0.;
+        };
+        double const profilePeriod_ = [] {
+            auto const env = std::getenv("PHARE_LEVEL_PROFILE");
+            return env ? std::atof(env) : 0.;
+        }();
+        std::vector<LevelProfile_> levelProfile_
+            = std::vector<LevelProfile_>(amr::MAX_LEVEL_IDX + 1);
+        std::chrono::steady_clock::time_point const profileStart_
+            = std::chrono::steady_clock::now();
+        std::chrono::steady_clock::time_point profileLast_ = profileStart_;
+
+        void profile_(int const iLevel, SAMRAI::hier::PatchLevel& level, double const time,
+                      double const dt, std::chrono::steady_clock::time_point const start)
+        {
+            if (!(profilePeriod_ > 0.))
+                return;
+            auto const seconds = [](auto const duration) {
+                return std::chrono::duration<double>(duration).count();
+            };
+            auto const now = std::chrono::steady_clock::now();
+            auto& p        = levelProfile_.at(static_cast<std::size_t>(iLevel));
+            ++p.steps;
+            p.wall += seconds(now - start);
+            p.dt      = dt;
+            p.dtMin   = std::min(p.dtMin, dt);
+            p.time    = time;
+            p.cells   = level.getBoxLevel()->getGlobalNumberOfCells();
+            p.patches = level.getGlobalNumberOfPatches();
+            p.cellSteps += static_cast<double>(p.cells);
+            if (mpi::rank() != 0 || seconds(now - profileLast_) < profilePeriod_)
+                return;
+            profileLast_ = now;
+            std::fprintf(stderr, "PHARE_LEVELS wall=%.1f", seconds(now - profileStart_));
+            for (std::size_t i = 0; i < levelProfile_.size(); ++i)
+            {
+                auto const& q = levelProfile_[i];
+                if (q.steps > 0)
+                    std::fprintf(stderr,
+                                 " | L%zu t=%.10g n=%zu cells=%zu patches=%d dt=%.4g dtmin=%.4g "
+                                 "w=%.1f cs=%.6g",
+                                 i, q.time, q.steps, q.cells, q.patches, q.dt, q.dtMin, q.wall,
+                                 q.cellSteps);
+            }
+            std::fprintf(stderr, "\n");
+            std::fflush(stderr);
+        }
+
+        [[noreturn]] void abort_(std::string const& what) const
+        {
+            if (mpi::rank() == 0)
+            {
+                std::fprintf(stderr, "PHARE ABORT (integrator): %s\n", what.c_str());
+                std::fflush(stderr);
+            }
+            throw std::runtime_error(what);
+        }
+
 
         /**
          * @brief Compute the list of level dts in constant time-stepping mode, based on the
@@ -835,7 +910,7 @@ namespace solver
                 std::ostringstream ss;
                 ss << std::setprecision(17) << "non-finite wave speed on level " << iLevel
                    << " at t = " << time;
-                throw std::runtime_error(ss.str());
+                abort_(ss.str());
             }
             if (iLevel == 0)
             {
@@ -847,7 +922,7 @@ namespace solver
                     ss << std::setprecision(17) << "stable dt on level 0 at t = " << time << " is "
                        << dt << ", more than level0_dt_shrink_max = " << level0DtShrinkMax_
                        << " times smaller than the first one of the run (" << firstLevel0Dt_ << ")";
-                    throw std::runtime_error(ss.str());
+                    abort_(ss.str());
                 }
             }
             else
@@ -860,7 +935,7 @@ namespace solver
                        << " at t = " << time << " is " << dt
                        << ", more than fine_level_substeps_max = " << fineLevelSubstepsMax_
                        << " times smaller than on level " << iLevel - 1 << " (" << coarserDt << ")";
-                    throw std::runtime_error(ss.str());
+                    abort_(ss.str());
                 }
             }
             return dt;
