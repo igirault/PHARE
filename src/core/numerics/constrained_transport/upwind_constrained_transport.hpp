@@ -22,7 +22,7 @@ namespace PHARE::core
 {
 using UpwindConstrainedTransportInfo = OhmInfo;
 
-template<typename GridLayout, template<typename> typename Reconstruction, bool Hall,
+template<typename GridLayout, template<typename> typename Reconstruction,
          UCTCoefficients uct = UCTCoefficients{}>
 class UpwindConstrainedTransport : UpwindConstrainedTransportInfo
 {
@@ -37,31 +37,30 @@ public:
     UpwindConstrainedTransport(UpwindConstrainedTransportInfo const& info, GridLayout const& layout)
         : Super{info}
         , layout_{layout}
-        , is_dissipative_{info.isResistive() || info.isHyperResistive()}
     {
     }
 
-    void operator()(auto& ct_state, auto const& dissipative_electric_state, auto& mhd_state) const
+    void operator()(auto& ct_state, auto const& non_ideal_electric_state, auto& mhd_state) const
     {
         auto& E       = mhd_state.E;
         auto const& B = mhd_state.B;
 
         for_N<3>([&](auto c) { edge_electric_field_<c()>(ct_state, E, B); });
 
-        if (is_dissipative_)
+        if (non_ideal_electric_state.active())
         {
-            auto const& Ediss = dissipative_electric_state.E();
+            auto const& Enonideal = non_ideal_electric_state.E();
             for_N<3>([&](auto i) {
                 constexpr auto c = static_cast<Component>(i());
                 auto& Ec         = E(c);
-                auto const& Edc  = Ediss(c);
+                auto const& Enc  = Enonideal(c);
                 layout_.evalOnSpans(Ec,
                                     [&](MeshIndex<dimension> const& first, std::uint32_t const n) {
                                         double* ec        = &Ec(first);
-                                        double const* edc = &Edc(first);
+                                        double const* enc = &Enc(first);
                                         PHARE_VECTORIZE_IVDEP
                                         for (std::uint32_t k = 0; k < n; ++k)
-                                            ec[k] += edc[k];
+                                            ec[k] += enc[k];
                                     });
             });
         }
@@ -84,9 +83,9 @@ private:
     // above N further
     struct Slot
     {
-        enum : std::size_t { v, B, j, rho };
+        enum : std::size_t { v, B };
     };
-    constexpr static std::size_t perDir = Hall ? 4 : 2;
+    constexpr static std::size_t perDir = 2;
     constexpr static std::size_t nSlots = dimension == 1 ? 1 : 2 * perDir;
 
     // The component c of E, on its edges. Its two transverse directions are d1 and d2, the ones
@@ -131,6 +130,14 @@ private:
                     std::size_t const N) {
                     one_direction_line_<d, e>(ct_state, Ec, B, first, n, f, N);
                 });
+        }
+        else
+        {
+            layout_.evalOnSpans(Ec, [&](MeshIndex<dimension> const& first, std::uint32_t const n) {
+                double* ec = &Ec(first);
+                for (std::uint32_t k = 0; k < n; ++k)
+                    ec[k] = 0.;
+            });
         }
     }
 
@@ -181,10 +188,9 @@ private:
     }
 
     // The states an edge needs along D, from the faces normal to Dt, into the slots from
-    // `first` on: the D component of their velocity, the Dt component of B and, with Hall,
-    // the D component of their current and their density. Slots sharing a direction go through
-    // one cell loop, so their independent stencils overlap instead of each running as its own
-    // latency chain.
+    // `first` on: the D component of their velocity and the Dt component of B. Slots sharing a
+    // direction go through one cell loop, so their independent stencils overlap instead of each
+    // running as its own latency chain.
     template<auto D, auto Dt>
     void transverse_states_(auto& ct_state, auto const& B, auto const& Ec, Slab const& slab,
                             std::size_t const first) const
@@ -193,11 +199,7 @@ private:
         auto const& vt       = ct_state.template face<Dt>().vt[along];
         auto const& Bt       = B[static_cast<Component>(Dt)];
 
-        if constexpr (Hall)
-            face_states_<D>(Ec, slab, first, vt, Bt, ct_state.template getJt<Dt>()[along],
-                            ct_state.template getRhot<Dt>());
-        else
-            face_states_<D>(Ec, slab, first, vt, Bt);
+        face_states_<D>(Ec, slab, first, vt, Bt);
     }
 
     // For every index of the slab's part of E's physical box, the reconstructed values of each F
@@ -305,14 +307,6 @@ private:
         auto const aR    = adv_(face.aR, first);
         auto const* dL   = at_(face.dL, first);
         auto const* dR   = diffR_(face.dL, face.dR, first);
-        double const *jd = nullptr, *je = nullptr, *rho = nullptr; // Hall only
-        if constexpr (Hall)
-        {
-            auto const& jt = ct_state.template getJt<d>();
-            jd             = at_(jt[cd], first);
-            je             = at_(jt[ce], first);
-            rho            = at_(ct_state.template getRhot<d>(), first);
-        }
 
         PHARE_VECTORIZE_IVDEP
         for (std::uint32_t k = 0; k < n; ++k)
@@ -320,19 +314,8 @@ private:
             auto FL = BeL[k] * vd[k] - Bd[k] * ve[k];
             auto FR = BeR[k] * vd[k] - Bd[k] * ve[k];
 
-            double value = -(aL[k] * FL + aR[k] * FR) + (dR[k] * BeR[k] - dL[k] * BeL[k]);
+            double const value = -(aL[k] * FL + aR[k] * FR) + (dR[k] * BeR[k] - dL[k] * BeL[k]);
 
-            if constexpr (Hall)
-            {
-                auto invRho = 1.0 / rho[k];
-                auto JxB_L  = jd[k] * BeL[k] - je[k] * Bd[k];
-                auto JxB_R  = jd[k] * BeR[k] - je[k] * Bd[k];
-
-                auto HallL = -JxB_L * invRho;
-                auto HallR = -JxB_R * invRho;
-
-                value += -(aL[k] * HallL + aR[k] * HallR);
-            }
             ec[k] = orientation * value;
         }
     }
@@ -371,36 +354,17 @@ private:
         auto const *B1L = below(0, Slot::B), *B1R = above(0, Slot::B);
         auto const *v2L = below(1, Slot::v), *v2R = above(1, Slot::v);
         auto const *B2L = below(1, Slot::B), *B2R = above(1, Slot::B);
-        double const *j1L = nullptr, *j1R = nullptr, *rho1L = nullptr, *rho1R = nullptr;
-        double const *j2L = nullptr, *j2R = nullptr, *rho2L = nullptr, *rho2R = nullptr;
-        if constexpr (Hall)
-        {
-            j1L = below(0, Slot::j), j1R = above(0, Slot::j);
-            rho1L = below(0, Slot::rho), rho1R = above(0, Slot::rho);
-            j2L = below(1, Slot::j), j2R = above(1, Slot::j);
-            rho2L = below(1, Slot::rho), rho2R = above(1, Slot::rho);
-        }
 
         PHARE_VECTORIZE_IVDEP
         for (std::uint32_t k = 0; k < n; ++k)
         {
-            double value = (a2L[k] * v2L[k] * B2L[k] + a2R[k] * v2R[k] * B2R[k])
-                           - (a1L[k] * v1L[k] * B1L[k] + a1R[k] * v1R[k] * B1R[k])
-                           - (d2R[k] * B2R[k] - d2L[k] * B2L[k])
-                           + (d1R[k] * B1R[k] - d1L[k] * B1L[k]);
-
-            if constexpr (Hall)
-                value
-                    += -(a2L[k] * j2L[k] * B2L[k] / rho2L[k] + a2R[k] * j2R[k] * B2R[k] / rho2R[k])
-                       + (a1L[k] * j1L[k] * B1L[k] / rho1L[k]
-                          + a1R[k] * j1R[k] * B1R[k] / rho1R[k]);
-
-            ec[k] = value;
+            ec[k] = (a2L[k] * v2L[k] * B2L[k] + a2R[k] * v2R[k] * B2R[k])
+                    - (a1L[k] * v1L[k] * B1L[k] + a1R[k] * v1R[k] * B1R[k])
+                    - (d2R[k] * B2R[k] - d2L[k] * B2L[k]) + (d1R[k] * B1R[k] - d1L[k] * B1L[k]);
         }
     }
 
     GridLayout layout_;
-    bool const is_dissipative_;
 };
 } // namespace PHARE::core
 
