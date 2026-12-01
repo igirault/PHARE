@@ -229,6 +229,19 @@ private:
                 positive_or_first_order(rhoL, rhoR, state.rho(below), state.rho(idx));
                 positive_or_first_order(PL, PR, state.P(below), state.P(idx));
 
+                if (bool const ratioRule = reconpos::frac() > 0.; ratioRule)
+                {
+                    reconpos::counts[0] += 2;
+                    reconpos::counts[1]
+                        += below_ratio_takes_cell(rhoL, state.rho(below), reconpos::frac(), true);
+                    reconpos::counts[1]
+                        += below_ratio_takes_cell(rhoR, state.rho(idx), reconpos::frac(), true);
+                    reconpos::counts[2]
+                        += below_ratio_takes_cell(PL, state.P(below), reconpos::fracP(), true);
+                    reconpos::counts[2]
+                        += below_ratio_takes_cell(PR, state.P(idx), reconpos::fracP(), true);
+                }
+
                 auto const [bt0L, bt0R] = centred.template operator()<Bqty[t0]>(state.B1[ct0]);
                 auto const [bt1L, bt1R] = centred.template operator()<Bqty[t1]>(state.B1[ct1]);
                 double const bn         = state.B1[normal](idx);
@@ -517,6 +530,11 @@ private:
                     dRp[k] = riemann.uct_coefs[3];
             };
 
+            bool const ratioRule  = reconpos::frac() > 0.;
+            double const ratioRho = ratioRule ? reconpos::frac() : 0.;
+            double const ratioP   = ratioRule ? reconpos::fracP() : 0.;
+            std::size_t nRho = 0, nP = 0;
+
             PHARE_VECTORIZE_IVDEP
             for (int k = 0; k < nf; ++k)
             {
@@ -527,6 +545,11 @@ private:
                 positive_or_first_order(uL.rho, uR.rho, rhoCL[k], rhoCR[k]);
                 positive_or_first_order(uL.P, uR.P, pCL[k], pCR[k]);
 
+                nRho += below_ratio_takes_cell(uL.rho, rhoCL[k], ratioRho, ratioRule);
+                nRho += below_ratio_takes_cell(uR.rho, rhoCR[k], ratioRho, ratioRule);
+                nP += below_ratio_takes_cell(uL.P, pCL[k], ratioP, ratioRule);
+                nP += below_ratio_takes_cell(uR.P, pCR[k], ratioP, ratioRule);
+
                 auto const fL = equations.template compute<direction, poynting_flux_from_ct>(uL);
                 auto const fR = equations.template compute<direction, poynting_flux_from_ct>(uR);
 
@@ -534,6 +557,13 @@ private:
                     store(k, riemann.template solve<direction, true>(uL, uR, fL, fR));
                 else
                     store(k, riemann.template solve<direction>(uL, uR, fL, fR));
+            }
+
+            if (ratioRule)
+            {
+                reconpos::counts[0] += 2 * static_cast<std::size_t>(nf);
+                reconpos::counts[1] += nRho;
+                reconpos::counts[2] += nP;
             }
         };
 

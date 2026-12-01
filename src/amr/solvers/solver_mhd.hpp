@@ -14,14 +14,20 @@
 #include "core/models/quantities/mhd_quantities.hpp"
 #include "core/numerics/godunov_fluxes/godunov_utils.hpp"
 #include "core/numerics/ohm/ohm.hpp"
+#include "core/numerics/primite_conservative_converter/positivity_floors.hpp"
 #include "core/numerics/riemann_solvers/mhd_speeds.hpp"
 #include "core/utilities/index/index.hpp"
 #include "core/utilities/scratch.hpp"
 
 #include "initializer/data_provider.hpp"
+#include "mpi/mpi_utils.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdio>
+#include <cstdlib>
 #include <sstream>
 #include <string>
 #include <tuple>
@@ -148,6 +154,38 @@ public:
 
 private:
     void mhdNaNCheck_(MHDModel& state, level_t const& level, double time);
+
+    static void reportFacePositivityCounts_(int const levelNumber)
+    {
+        if (!(core::reconpos::frac() > 0.))
+            return;
+
+        auto local             = core::reconpos::counts;
+        core::reconpos::counts = {};
+        std::array<std::size_t, 3> global{};
+        MPI_Allreduce(local.data(), global.data(), 3, mpi::mpi_type_for<std::size_t>(), MPI_SUM,
+                      MPI_COMM_WORLD);
+
+        static std::array<std::array<std::size_t, 3>, 8> totals{};
+        static std::array<std::size_t, 8> calls{};
+        static std::size_t const period = [] {
+            auto const env = std::getenv("PHARE_RPOS_PERIOD");
+            long const v   = env ? std::atol(env) : 0L;
+            return static_cast<std::size_t>(v > 0 ? v : 500L);
+        }();
+        if (mpi::rank() != 0 or levelNumber < 0 or levelNumber >= 8)
+            return;
+
+        auto& t = totals[levelNumber];
+        for (std::size_t n = 0; n < 3; ++n)
+            t[n] += global[n];
+        if (++calls[levelNumber] % period == 0)
+        {
+            std::fprintf(stderr, "PHARE_RPOS L%d calls=%zu states=%zu rho=%zu P=%zu\n", levelNumber,
+                         calls[levelNumber], t[0], t[1], t[2]);
+            t = {};
+        }
+    }
 };
 
 // -----------------------------------------------------------------------------
@@ -373,6 +411,8 @@ void SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::advanceLevel(
         bool const keepFluxes = levelNumber != 0 || hierarchy.finerLevelExists(levelNumber);
         evolve_(mhdModel, mhdModel.state, fluxes_, sources_, fromCoarser, *level, currentTime,
                 newTime, keepFluxes);
+
+        reportFacePositivityCounts_(levelNumber);
 
         PHARE_DEBUG_DO({ mhdNaNCheck_(mhdModel, *level, currentTime); })
     }
