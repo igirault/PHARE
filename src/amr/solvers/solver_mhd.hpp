@@ -479,9 +479,8 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
                     [&]<std::size_t... d>(std::index_sequence<d...>) PHARE_LAMBDA_ALWAYS_INLINE {
                         ((invDtWave += waveRate(d)), ...);
                     }(std::make_index_sequence<dimension>{});
-                    invDtl[k] = ((P >= 0) & (r > 0))
-                                    ? invDtWave
-                                    : std::numeric_limits<double>::quiet_NaN();
+                    invDtl[k] = ((P >= 0) & (r > 0)) ? invDtWave
+                                                     : std::numeric_limits<double>::quiet_NaN();
                 }
                 for (std::uint32_t k = 0; k < n; ++k)
                 {
