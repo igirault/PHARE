@@ -26,6 +26,7 @@
 #include "restarts/restarts.hpp"
 #include "simulator/simulator_def.hpp"
 
+#include <cstdio>
 #include <stdexcept>
 #include <vector>
 #include <string>
@@ -533,6 +534,7 @@ void Simulator<opts>::initialize()
     catch (std::exception const& e)
     {
         error = std::string{"EXCEPTION CAUGHT: "} + e.what();
+        std::fprintf(stderr, "PHARE ABORT: %s\n", e.what());
         PHARE_LOG_ERROR(*error);
     }
     catch (...)
@@ -601,6 +603,7 @@ double Simulator<opts>::advance()
     catch (std::exception const& e)
     {
         error = std::string{"EXCEPTION CAUGHT: "} + e.what();
+        std::fprintf(stderr, "PHARE ABORT: %s\n", e.what());
         PHARE_LOG_ERROR(*error);
     }
     catch (...)
