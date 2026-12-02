@@ -59,7 +59,10 @@ public:
             }
         }
 
-        mhdModel.setupInnerBoundaryState(level, initDataTime);
+        {
+            PHARE_LOG_SCOPE(1, "IB.setupState");
+            mhdModel.setupInnerBoundaryState(level, initDataTime);
+        }
         messenger.postInnerBoundarySetup(model, level, initDataTime);
     }
 };
