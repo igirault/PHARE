@@ -42,11 +42,11 @@ public:
 
     void tag(IPhysicalModel& model, patch_t& patch, int tag_index);
 
-    void capInnerBoundary(InnerBoundaryTagCap const cap) { ibCap_ = cap; }
+    void capInnerBoundary(InnerBoundaryCap<Model::dimension> cap) { ibCap_ = std::move(cap); }
 
 private:
     std::unique_ptr<TaggerStrategy<Model>> strat_;
-    std::optional<InnerBoundaryTagCap> ibCap_;
+    std::optional<InnerBoundaryCap<Model::dimension>> ibCap_;
 };
 
 
@@ -72,12 +72,9 @@ void ConcreteTagger<Model>::tag(PHARE::solver::IPhysicalModel<amr_t>& model, pat
         auto tags = pd->getPointer();
         strat_->tag(concreteModel, layout, tags);
 
-        if constexpr (solver::is_mhd_model_v<Model>)
-            if (ibCap_ && concreteModel.hasInnerBoundary()
-                && patch.getPatchLevelNumber() >= ibCap_->maxLevel)
-                clearTagsNearInnerBoundary(layout,
-                                           concreteModel.innerBoundaryManager->getGeometry(), tags,
-                                           innerBoundaryClearDistance(layout, ibCap_->tagBuffer));
+        if (ibCap_ && patch.getPatchLevelNumber() >= ibCap_->maxLevel)
+            clearTagsNearInnerBoundary(layout, *ibCap_->geometry, tags,
+                                       ibCap_->margin + ibCap_->tagBuffer + ibCap_->block - 1);
 
 
         // These tags will be saved even if they are not used in diags during this advance
