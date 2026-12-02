@@ -2,6 +2,7 @@
 #define PHARE_CORE_NUMERICS_TIME_INTEGRATOR_COMPUTE_FLUXES_AND_SOURCES_HPP
 
 #include "amr/solvers/solver_mhd_field_evolvers.hpp"
+#include "core/logger.hpp"
 
 #include "core/inner_boundary/inner_bc_context.hpp"
 #include "core/inner_boundary/inner_boundary_defs.hpp"
@@ -81,34 +82,53 @@ public:
     {
         if (model.hasInnerBoundary() and poisonGuardEnabled_())
             checkInactiveIsNeverRead_(model, state, fluxes, level);
-        ToPrimitiveConverter_t{level, model}(state, to_primitive_gamma_, model.positivityFloors);
+        PHARE_LOG_SCOPE(1, "computeFluxesAndSources");
+        {
+            PHARE_LOG_SCOPE(1, "toPrimitive");
+            ToPrimitiveConverter_t{level, model}(state, to_primitive_gamma_,
+                                                 model.positivityFloors);
+        }
         TimeSetter{level, model, newTime}(state.rho, state.rhoV, state.Etot1, state.V, state.P);
 
         if (isNonIdeal_)
         {
+            PHARE_LOG_SCOPE(1, "nonIdealElectricField");
             Ampere_t{level, model}(state.B1, state.J);
             TimeSetter{level, model, newTime}(state.B1, state.J);
             NonIdealElectricField_t{level, model, fVMethodInfo_}(non_ideal_electric_state_, state);
         }
 
-        FVMethod_t{level, model, fVMethodInfo_}(ct_, non_ideal_electric_state_, state, fluxes);
+        {
+            PHARE_LOG_SCOPE(1, "godunovFluxes");
+            FVMethod_t{level, model, fVMethodInfo_}(ct_, non_ideal_electric_state_, state, fluxes);
+        }
         TimeSetter{level, model, newTime}(state.rho, state.V, state.P, state.J);
 
-        ConstrainedTransport_t{level, model,
-                               constrainedTransportInfo_}(ct_, non_ideal_electric_state_, state);
+        {
+            PHARE_LOG_SCOPE(1, "constrainedTransport");
+            ConstrainedTransport_t{level, model, constrainedTransportInfo_}(
+                ct_, non_ideal_electric_state_, state);
+        }
 
         if (model.hasInnerBoundary())
         {
             bc.fillElectricPatchGhosts(state.E, level, newTime);
+            PHARE_LOG_SCOPE(1, "IB.applyToElectricField");
             applyInnerBoundaryToElectricField_(model, state, level, newTime);
         }
 
         bc.fillElectricGhosts(state.E, level, newTime);
 
         if (fVMethodInfo_.poynting_flux_from_ct)
+        {
+            PHARE_LOG_SCOPE(1, "poyntingCorrection");
             PoyntingCorrection_t{level, model}(ct_, state, fluxes);
+        }
 
-        ExternalFieldSource_t{level, model}(state, sources);
+        {
+            PHARE_LOG_SCOPE(1, "externalFieldSource");
+            ExternalFieldSource_t{level, model}(state, sources);
+        }
     }
 
     void registerResources(MHDModel& model)

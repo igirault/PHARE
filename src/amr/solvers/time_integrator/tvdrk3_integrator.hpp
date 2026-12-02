@@ -2,6 +2,7 @@
 #define PHARE_CORE_NUMERICS_TVDRK3_INTEGRATOR_HPP
 
 #include "initializer/data_provider.hpp"
+#include "core/logger.hpp"
 #include "amr/solvers/time_integrator/base_mhd_timestepper.hpp"
 #include "amr/solvers/time_integrator/euler_using_computed_flux.hpp"
 #include "amr/solvers/solver_mhd_field_evolvers.hpp"
@@ -54,7 +55,10 @@ public:
         this->accumulateButcherFluxes_(model, state1.E, fluxes, sources, level, w01_ * w11_);
 
         // U2 = 0.75*Un + 0.25*U1 is the interior node at abscissa t_n + dt/2 (c=1/2).
-        RKUtils_t{level, model}(state2, RKPair_t{w00_, state}, RKPair_t{w01_, state1});
+        {
+            PHARE_LOG_SCOPE(1, "rkCombine");
+            RKUtils_t{level, model}(state2, RKPair_t{w00_, state}, RKPair_t{w01_, state1});
+        }
 
         // RKUtils combines the physical box only, so U2 has no ghosts at all until these fills:
         // they are what sets its patch, physical-boundary and coarse-fine ghosts before F(U2) is
@@ -62,7 +66,10 @@ public:
         // where it time-interpolates at U2's own abscissa.
         double const stageTime = currentTime + 0.5 * (newTime - currentTime);
         TimeSetter{level, model, stageTime}(state2.rho, state2.rhoV, state2.Etot1, state2.B1);
-        model.updateExternalField(level, stageTime);
+        {
+            PHARE_LOG_SCOPE(1, "updateExternalField");
+            model.updateExternalField(level, stageTime);
+        }
         bc.fillStateGhosts(state2, level, stageTime);
 
         EulerUsingComputedFlux<MHDModel>{}.applyInnerBoundary(model, state2, bc, level, stageTime);
