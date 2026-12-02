@@ -29,3 +29,20 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
 add_no_mpi_phare_test(${PROJECT_NAME} ${CMAKE_CURRENT_BINARY_DIR})
 
 
+
+
+set(TAG_CAP_TEST test_inner_boundary_tag_cap)
+
+add_executable(${TAG_CAP_TEST} test_inner_boundary_tag_cap.cpp)
+
+target_include_directories(${TAG_CAP_TEST} PRIVATE
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+  ${GTEST_INCLUDE_DIRS}
+  )
+
+target_link_libraries(${TAG_CAP_TEST} PRIVATE
+  phare_amr
+  phare_core
+  ${GTEST_LIBS})
+
+add_no_mpi_phare_test(${TAG_CAP_TEST} ${CMAKE_CURRENT_BINARY_DIR})
