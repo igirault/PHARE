@@ -13,6 +13,8 @@
 #include "amr/amr_constants.hpp"
 #include "amr/load_balancing/coarsest_rebalance_check.hpp"
 #include "amr/load_balancing/load_balancer_details.hpp"
+#include "amr/tagging/inner_boundary_tag_cap.hpp"
+#include "amr/wrappers/inner_boundary_box_cut.hpp"
 #include "amr/wrappers/regrid_cadence.hpp"
 
 #include <SAMRAI/algs/TimeRefinementIntegrator.h>
@@ -42,6 +44,7 @@
 #include <initializer_list>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -105,7 +108,8 @@ public:
                std::shared_ptr<SAMRAI::algs::TimeRefinementLevelStrategy> timeRefLevelStrategy,
                std::shared_ptr<SAMRAI::mesh::StandardTagAndInitStrategy> tagAndInitStrategy,
                std::shared_ptr<SAMRAI::mesh::CascadePartitioner> loadBalancer, //
-               double endTime, amr::LoadBalancerDetails const& lb_info, int loadBalancerPatchId);
+               double endTime, amr::LoadBalancerDetails const& lb_info, int loadBalancerPatchId,
+               std::optional<InnerBoundaryCap<dimension>> ibCap = std::nullopt);
 
 private:
     amr::LoadBalancerDetails const lb_info_;
@@ -175,7 +179,8 @@ Integrator<_dimension>::Integrator(
     std::shared_ptr<SAMRAI::algs::TimeRefinementLevelStrategy> timeRefLevelStrategy,
     std::shared_ptr<SAMRAI::mesh::StandardTagAndInitStrategy> tagAndInitStrategy,
     std::shared_ptr<SAMRAI::mesh::CascadePartitioner> loadBalancer, double endTime,
-    amr::LoadBalancerDetails const& lb_info, int loadBalancerPatchId)
+    amr::LoadBalancerDetails const& lb_info, int loadBalancerPatchId,
+    std::optional<InnerBoundaryCap<dimension>> ibCap)
     : lb_info_{lb_info}
     , is_tagging_refinement{_is_tagging_refinement(dict)}
     , is_hybrid_coarsest{_is_hybrid_coarsest(dict)}
@@ -217,6 +222,10 @@ Integrator<_dimension>::Integrator(
 
         throw std::runtime_error(std::string{"Unknown clustering type "} + clustering_type);
     }();
+
+    if (ibCap)
+        clustering = std::make_shared<InnerBoundaryBoxCut<dimension>>(std::move(clustering),
+                                                                      std::move(*ibCap));
 
     auto gridding = std::make_shared<SAMRAI::mesh::GriddingAlgorithm>(
         hierarchy, "GriddingAlgorithm", std::shared_ptr<SAMRAI::tbox::Database>{}, standardTag,
