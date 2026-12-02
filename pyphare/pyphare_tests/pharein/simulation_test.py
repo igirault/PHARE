@@ -864,6 +864,70 @@ class TestInnerBoundary(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "electric_field"):
             self.simulation(inner_boundary=self.body(electric_field="bogus"))
 
+    def test_inner_boundary_hall_cutoff_populates_dict(self):
+        ib = self.body(hall_cutoff={"radius": 3.0, "taper": 0.5})
+        sim = self.simulation(inner_boundary=ib, hall=True)
+        dp = RecordingPopulator()
+        sim.inner_boundary.populate_dict(dp)
+        base = "simulation/inner_boundary/hall_cutoff"
+        self.assertEqual(dp.written[f"{base}/radius"], 3.0)
+        self.assertEqual(dp.written[f"{base}/taper"], 0.5)
+
+    def test_inner_boundary_hall_cutoff_taper_defaults_to_zero(self):
+        ib = self.body(hall_cutoff={"radius": 3.0})
+        sim = self.simulation(inner_boundary=ib, hall=True)
+        dp = RecordingPopulator()
+        sim.inner_boundary.populate_dict(dp)
+        base = "simulation/inner_boundary/hall_cutoff"
+        self.assertEqual(dp.written[f"{base}/radius"], 3.0)
+        self.assertEqual(dp.written[f"{base}/taper"], 0.0)
+
+    def test_inner_boundary_hall_cutoff_rejects_bad_values(self):
+        inf, nan = float("inf"), float("nan")
+        for cutoff in (
+            {"radius": 0},
+            {"radius": -1},
+            {"radius": inf},
+            {"radius": nan},
+            {"radius": "a"},
+            {"radius": 1.0, "taper": -0.1},
+            {"radius": 1.0, "taper": inf},
+            {"radius": 1.0, "taper": nan},
+            {"radius": 1, "width": 1},
+        ):
+            with (
+                self.subTest(cutoff=cutoff),
+                self.assertRaises((ValueError, TypeError)),
+            ):
+                self.simulation(inner_boundary=self.body(hall_cutoff=cutoff), hall=True)
+
+    def test_inner_boundary_hall_cutoff_unknown_key_is_value_error(self):
+        ib = self.body(hall_cutoff={"radius": 1, "width": 1})
+        with self.assertRaisesRegex(ValueError, "width"):
+            self.simulation(inner_boundary=ib, hall=True)
+
+    def test_inner_boundary_hall_cutoff_requires_radius(self):
+        ib = self.body(hall_cutoff={"taper": 1})
+        with self.assertRaisesRegex(ValueError, "radius"):
+            self.simulation(inner_boundary=ib, hall=True)
+
+    def test_inner_boundary_hall_cutoff_must_be_a_dict(self):
+        with self.assertRaises(TypeError):
+            self.simulation(inner_boundary=self.body(hall_cutoff=3.0), hall=True)
+
+    def test_inner_boundary_hall_cutoff_requires_hall(self):
+        ib = self.body(hall_cutoff={"radius": 3.0})
+        with self.assertRaisesRegex(ValueError, "hall_cutoff"):
+            self.simulation(inner_boundary=ib, hall=False)
+        with self.assertRaisesRegex(ValueError, "hall_cutoff"):
+            self.simulation(inner_boundary=ib)
+
+    def test_inner_boundary_without_hall_cutoff_has_no_key(self):
+        sim = self.simulation(inner_boundary=self.body(), hall=True)
+        dp = RecordingPopulator()
+        sim.inner_boundary.populate_dict(dp)
+        self.assertFalse([k for k in dp.written if "hall_cutoff" in k])
+
     def test_inner_boundary_max_level_is_written(self):
         sim = self.simulation(inner_boundary=self.body(max_level=2))
         dp = RecordingPopulator()
