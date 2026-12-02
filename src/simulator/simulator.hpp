@@ -6,6 +6,7 @@
 #include "core/def.hpp"
 #include "core/errors.hpp"
 #include "core/logger.hpp"
+#include "amr/scope_timing.hpp"
 #include "core/utilities/env.hpp"
 #include "core/utilities/scratch.hpp"
 #include "mpi/mpi_utils.hpp"
@@ -567,6 +568,7 @@ void Simulator<opts>::initialize()
 template<auto opts>
 double Simulator<opts>::advance()
 {
+    amr::scope_timing::onCoarseStep();
     PHARE_LOG_SCOPE(1, "Simulator::advance");
 
     std::optional<std::string> error = std::nullopt;
@@ -597,7 +599,10 @@ double Simulator<opts>::advance()
 
         auto const next = last ? finalTime_ : std::min(stamped, finalTime_);
 
-        integrator_->advanceTo(next);
+        {
+            PHARE_LOG_SCOPE(1, "Integrator::advanceTo");
+            integrator_->advanceTo(next);
+        }
         currentTime_ = integrator_->currentTime();
     }
     catch (core::DictionaryException const& ex)

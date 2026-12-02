@@ -3,6 +3,7 @@
 
 
 #include "amr/messengers/messenger.hpp"
+#include "amr/scope_timing.hpp"
 #include "amr/messengers/mhd_messenger_info.hpp"
 #include "amr/physical_models/physical_model.hpp"
 #include "amr/solvers/solver.hpp"
@@ -163,8 +164,16 @@ private:
         auto local             = core::reconpos::counts;
         core::reconpos::counts = {};
         std::array<std::size_t, 3> global{};
-        MPI_Allreduce(local.data(), global.data(), 3, mpi::mpi_type_for<std::size_t>(), MPI_SUM,
-                      MPI_COMM_WORLD);
+        if (amr::scope_timing::barriers())
+        {
+            PHARE_LOG_SCOPE(1, "positivityCounts.waitForSlowestRank");
+            amr::scope_timing::barrier();
+        }
+        {
+            PHARE_LOG_SCOPE(1, "positivityCounts.allreduce");
+            MPI_Allreduce(local.data(), global.data(), 3, mpi::mpi_type_for<std::size_t>(), MPI_SUM,
+                          MPI_COMM_WORLD);
+        }
 
         static std::array<std::array<std::size_t, 3>, 8> totals{};
         static std::array<std::size_t, 8> calls{};
@@ -409,8 +418,11 @@ void SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::advanceLevel(
         // the step's fluxes feed the flux sum of a level with a coarser one and the reflux of a
         // level with a finer one
         bool const keepFluxes = levelNumber != 0 || hierarchy.finerLevelExists(levelNumber);
-        evolve_(mhdModel, mhdModel.state, fluxes_, sources_, fromCoarser, *level, currentTime,
-                newTime, keepFluxes);
+        {
+            PHARE_LOG_SCOPE(1, "timeIntegrator");
+            evolve_(mhdModel, mhdModel.state, fluxes_, sources_, fromCoarser, *level, currentTime,
+                    newTime, keepFluxes);
+        }
 
         reportFacePositivityCounts_(levelNumber);
 
@@ -421,7 +433,16 @@ void SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::advanceLevel(
         PHARE_LOG_ERROR(ex());
     }
 
-    if (mpi::any_errors())
+    if (amr::scope_timing::barriers())
+    {
+        PHARE_LOG_SCOPE(1, "anyErrors.waitForSlowestRank");
+        amr::scope_timing::barrier();
+    }
+    bool const anyErrors = [] {
+        PHARE_LOG_SCOPE(1, "anyErrors.allreduce");
+        return mpi::any_errors();
+    }();
+    if (anyErrors)
         throw core::DictionaryException{}("ID", "SolverMHD::advanceLevel");
 }
 

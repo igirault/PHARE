@@ -3,6 +3,7 @@
 
 
 #include "amr/solvers/solver_mhd_field_evolvers.hpp"
+#include "core/logger.hpp"
 
 #include "core/inner_boundary/inner_bc_context.hpp"
 
@@ -27,7 +28,10 @@ public:
     void operator()(MHDModel& model, auto& state, auto& statenew, auto& E, auto& fluxes,
                     auto& sources, auto& bc, level_t& level, double const newTime, double const dt)
     {
-        FiniteVolumeEuler_t{level, model}(state, statenew, fluxes, dt);
+        {
+            PHARE_LOG_SCOPE(1, "finiteVolumeEuler");
+            FiniteVolumeEuler_t{level, model}(state, statenew, fluxes, dt);
+        }
         finish_(model, state, statenew, E, sources, bc, level, newTime, dt);
     }
 
@@ -36,7 +40,10 @@ public:
                     auto& B, auto& sources, auto& bc, level_t& level, double const newTime,
                     double const dt)
     {
-        FiniteVolumeEuler_t{level, model}(state, statenew, A, w, B, dt);
+        {
+            PHARE_LOG_SCOPE(1, "finiteVolumeEuler");
+            FiniteVolumeEuler_t{level, model}(state, statenew, A, w, B, dt);
+        }
         finish_(model, state, statenew, E, sources, bc, level, newTime, dt);
     }
 
@@ -46,22 +53,37 @@ private:
     {
         TimeSetter{level, model, newTime}(state.rho, state.rhoV, state.Etot1);
 
-        Faraday_t{level, model}(state.B1, E, statenew.B1, dt);
+        {
+            PHARE_LOG_SCOPE(1, "faraday");
+            Faraday_t{level, model}(state.B1, E, statenew.B1, dt);
+        }
 
-        applySources_(model, statenew, sources, level, dt);
+        {
+            PHARE_LOG_SCOPE(1, "applySources");
+            applySources_(model, statenew, sources, level, dt);
+        }
 
         TimeSetter{level, model, newTime}(statenew.B1);
 
-        model.updateExternalField(level, newTime);
+        {
+            PHARE_LOG_SCOPE(1, "updateExternalField");
+            model.updateExternalField(level, newTime);
+        }
 
         if (model.hasInnerBoundary())
+        {
+            PHARE_LOG_SCOPE(1, "IB.setSafeState");
             setSafeState_(model, statenew, level);
+        }
 
         bc.fillStateGhosts(statenew, level, newTime);
 
         if (model.hasInnerBoundary())
         {
-            applyInnerBoundaryToMoments_(model, state, statenew, level, newTime, dt);
+            {
+                PHARE_LOG_SCOPE(1, "IB.applyToMoments");
+                applyInnerBoundaryToMoments_(model, state, statenew, level, newTime, dt);
+            }
             bc.exchangeInnerBoundaryMoments(model, statenew, level, newTime);
         }
     }
@@ -72,7 +94,10 @@ public:
     {
         if (!model.hasInnerBoundary())
             return;
-        applyInnerBoundaryToMoments_(model, state, state, level, time, 0.);
+        {
+            PHARE_LOG_SCOPE(1, "IB.applyToMoments");
+            applyInnerBoundaryToMoments_(model, state, state, level, time, 0.);
+        }
         bc.exchangeInnerBoundaryMoments(model, state, level, time);
     }
 

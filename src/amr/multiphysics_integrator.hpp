@@ -13,6 +13,7 @@
 #include "amr/tagging/tagger.hpp"
 
 #include "core/logger.hpp"
+#include "amr/scope_timing.hpp"
 #include "core/utilities/scratch.hpp"
 #include "core/utilities/algorithm.hpp"
 #include "core/utilities/timestamps.hpp"
@@ -323,6 +324,17 @@ namespace solver
                                  = std::shared_ptr<SAMRAI::hier::PatchLevel>(),
                                  bool const allocateData = true) override
         {
+            PHARE_LOG_SCOPE(1, "Multiphys::initializeLevelData");
+            amr::scope_timing::inLevel(levelNumber, [&] {
+                initializeLevelData_(hierarchy, levelNumber, initDataTime, oldLevel, allocateData);
+            });
+        }
+
+        void initializeLevelData_(std::shared_ptr<SAMRAI::hier::PatchHierarchy> const& hierarchy,
+                                  int const levelNumber, double const initDataTime,
+                                  std::shared_ptr<SAMRAI::hier::PatchLevel> const& oldLevel,
+                                  bool const allocateData)
+        {
             auto& model            = getModel_(levelNumber);
             auto& solver           = getSolver_(levelNumber);
             auto& messenger        = getMessengerWithCoarser_(levelNumber);
@@ -358,13 +370,19 @@ namespace solver
             if (isRegridding and not isRegriddingL0)
                 solver.onRegrid();
 
-            levelInitializer.initialize(hierarchy, levelNumber, oldLevel, model, messenger,
-                                        initDataTime, isRegridding);
+            {
+                PHARE_LOG_SCOPE(1, "levelInitializer.initialize");
+                levelInitializer.initialize(hierarchy, levelNumber, oldLevel, model, messenger,
+                                            initDataTime, isRegridding);
+            }
 
             if (isRegriddingL0)
                 solver.onRegrid();
             else
+            {
+                PHARE_LOG_SCOPE(1, "loadBalancer.estimate");
                 load_balancer_manager_->estimate(*level, model);
+            }
         }
 
 
@@ -419,14 +437,17 @@ namespace solver
                                    bool const /*usesRichardsonExtrapolationToo*/) override
         {
             PHARE_LOG_LINE_STR("apply gradient detector on level " + std::to_string(levelNumber));
+            PHARE_LOG_SCOPE(1, "Multiphys::applyGradientDetector");
 
             auto level = hierarchy->getPatchLevel(levelNumber);
-            for (auto& patch : *level)
-            {
-                auto& model  = getModel_(levelNumber);
-                auto& tagger = getTagger_(levelNumber);
-                tagger.tag(model, *patch, tag_index);
-            }
+            amr::scope_timing::inLevel(levelNumber, [&] {
+                for (auto& patch : *level)
+                {
+                    auto& model  = getModel_(levelNumber);
+                    auto& tagger = getTagger_(levelNumber);
+                    tagger.tag(model, *patch, tag_index);
+                }
+            });
         }
 
 
@@ -605,7 +626,17 @@ namespace solver
                             bool const lastStep, bool const regridAdvance = false) override
         {
             PHARE_LOG_SCOPE(1, "Multiphys::advanceLevel");
+            return amr::scope_timing::inLevel(level->getLevelNumber(), [&] {
+                return advanceLevel_(level, hierarchy, currentTime, newTime, firstStep, lastStep,
+                                     regridAdvance);
+            });
+        }
 
+        double advanceLevel_(std::shared_ptr<SAMRAI::hier::PatchLevel> const& level,
+                             std::shared_ptr<SAMRAI::hier::PatchHierarchy> const& hierarchy,
+                             double const currentTime, double const newTime, bool const firstStep,
+                             bool const lastStep, bool const regridAdvance)
+        {
             if (regridAdvance)
                 throw std::runtime_error("Error - regridAdvance must be False and is True");
 
@@ -634,7 +665,7 @@ namespace solver
 
             if (firstStep)
             {
-                PHARE_LOG_SCOPE(3, "Multiphys::advanceLevel.firstStep");
+                PHARE_LOG_SCOPE(1, "messenger.firstStep");
                 fromCoarser.firstStep(model, *level, currentTime, subcycleStartTimes_[iLevel - 1],
                                       subcycleEndTimes_[iLevel - 1]);
 
@@ -646,13 +677,16 @@ namespace solver
             // never during the step
             if (iLevel < hierarchy->getFinestLevelNumber())
                 solver.prepareStep(model, *level, currentTime);
-            fromCoarser.prepareStep(model, *level, currentTime);
+            {
+                PHARE_LOG_SCOPE(1, "messenger.prepareStep");
+                fromCoarser.prepareStep(model, *level, currentTime);
+            }
 
             solver.advanceLevel(*hierarchy, iLevel, model, fromCoarser, currentTime, newTime);
 
             if (lastStep)
             {
-                PHARE_LOG_SCOPE(3, "Multiphys::advanceLevel.lastStep");
+                PHARE_LOG_SCOPE(1, "messenger.lastStep");
                 fromCoarser.lastStep(model, *level);
             }
 
@@ -668,7 +702,10 @@ namespace solver
                 solver.accumulateFluxSum(model, *level, substepWeight_(iLevel));
             }
 
-            load_balancer_manager_->estimate(*level, model);
+            {
+                PHARE_LOG_SCOPE(1, "loadBalancer.estimate");
+                load_balancer_manager_->estimate(*level, model);
+            }
 
             auto const nextDt = [&]() {
                 if (!isAdaptive_)
@@ -699,10 +736,20 @@ namespace solver
 
             // TODO use messengers to sync with coarser
             for (auto ilvl = finestLevel; ilvl > coarsestLevel; --ilvl)
+                amr::scope_timing::inLevel(ilvl,
+                                           [&] { synchronizeLevel_(hierarchy, ilvl, syncTime); });
+        }
+
+        void synchronizeLevel_(std::shared_ptr<SAMRAI::hier::PatchHierarchy> const& hierarchy,
+                               int const ilvl, double const syncTime)
+        {
             {
                 auto& toCoarser = getMessengerWithCoarser_(ilvl);
                 auto& fineLevel = *hierarchy->getPatchLevel(ilvl);
-                toCoarser.synchronize(fineLevel);
+                {
+                    PHARE_LOG_SCOPE(1, "messenger.synchronize");
+                    toCoarser.synchronize(fineLevel);
+                }
 
                 // refluxing
                 auto& fineSolver   = getSolver_(ilvl);
@@ -711,8 +758,14 @@ namespace solver
                 auto& coarseSolver = getSolver_(iCoarseLevel);
                 auto& coarseModel  = getModel_(iCoarseLevel);
 
-                toCoarser.reflux(iCoarseLevel, ilvl, syncTime);
-                coarseSolver.reflux(coarseModel, coarseLevel, toCoarser, syncTime);
+                {
+                    PHARE_LOG_SCOPE(1, "messenger.reflux");
+                    toCoarser.reflux(iCoarseLevel, ilvl, syncTime);
+                }
+                {
+                    PHARE_LOG_SCOPE(1, "solver.reflux");
+                    coarseSolver.reflux(coarseModel, coarseLevel, toCoarser, syncTime);
+                }
 
                 // Now the fluxSum includes the contributions of the finer levels thanks to
                 // toCoarser.reflux(). We can now accumulate the fluxSum that will be used for the
@@ -725,7 +778,10 @@ namespace solver
                 }
 
                 // recopy (patch) ghosts
-                toCoarser.postSynchronize(coarseModel, coarseLevel, syncTime);
+                {
+                    PHARE_LOG_SCOPE(1, "messenger.postSynchronize");
+                    toCoarser.postSynchronize(coarseModel, coarseLevel, syncTime);
+                }
 
                 // advancing all but the finest includes synchronization of the finer
                 dump_(iCoarseLevel);
@@ -903,8 +959,18 @@ namespace solver
          */
         double levelStableDt_(int const iLevel, SAMRAI::hier::PatchLevel& level, double const time)
         {
-            auto const dt
-                = mpi::min(getSolver_(iLevel).computeStableDt(getModel_(iLevel), level, cfl_));
+            PHARE_LOG_SCOPE(1, "Multiphys::levelStableDt");
+            auto const dt = amr::scope_timing::inLevel(iLevel, [&] {
+                auto const localDt
+                    = getSolver_(iLevel).computeStableDt(getModel_(iLevel), level, cfl_);
+                if (amr::scope_timing::barriers())
+                {
+                    PHARE_LOG_SCOPE(1, "dt.waitForSlowestRank");
+                    amr::scope_timing::barrier();
+                }
+                PHARE_LOG_SCOPE(1, "dt.allreduceMin");
+                return mpi::min(localDt);
+            });
             if (!(dt > 0))
             {
                 std::ostringstream ss;
