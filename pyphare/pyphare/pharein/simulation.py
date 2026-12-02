@@ -864,6 +864,12 @@ def checker(func):
 
         hall = check_mhd_terms(**kwargs)
         kwargs["hall"] = hall
+        if (
+            kwargs["inner_boundary"] is not None
+            and kwargs["inner_boundary"].hall_cutoff is not None
+            and not hall
+        ):
+            raise ValueError("Error: inner_boundary hall_cutoff requires hall=True")
 
         reconstruction, limiter, riemann, mhd_timestepper = check_mhd_parameters(
             **kwargs

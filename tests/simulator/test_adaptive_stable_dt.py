@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import glob
 import unittest
 
 import numpy as np
@@ -53,6 +54,8 @@ def expected_dt(
     f_hyperbolic,
     f_whistler,
     f_diffusive,
+    whistler_factor=1.0,
+    v=V,
 ):
     c_h = f_hyperbolic * hyperbolic_limit(RECONSTRUCTION, integrator)
     c_w = f_whistler * (whistler_limit(integrator) or 1.0)
@@ -62,10 +65,12 @@ def expected_dt(
     inv_dt = 0.0
     for d, dx in enumerate(dl):
         cf = fast_magnetosonic(GAMMA, rho0, B[d], b2, P)
-        inv_dt += (abs(V[d]) + cf) / (c_h * dx)
+        inv_dt += (abs(v[d]) + cf) / (c_h * dx)
         if hall:
             k = 2.0 / dx
-            inv_dt += k * (whistler(k, rho0, b2) - np.sqrt(b2 / rho0)) / c_w
+            inv_dt += (
+                whistler_factor * k * (whistler(k, rho0, b2) - np.sqrt(b2 / rho0)) / c_w
+            )
         inv_dt += 4.0 * eta / (c_d * dx * dx)
     if nu > 0:
         dx_min = min(dl)
@@ -191,6 +196,184 @@ class AdaptiveStableDtTest(AdaptiveDtCase):
             f_diffusive or CFL,
         )
         self.assertAlmostEqual(dt / expected, 1.0, delta=1e-12)
+
+
+class HallCutoffStableDtTest(AdaptiveDtCase):
+    dl = (0.05, 0.1)
+    center = (0.5, 0.5)
+
+    def cutoff_dt(self, hall_cutoff):
+        sim = self.uniform_simulation(
+            True,
+            self.dl,
+            inner_boundary={
+                "name": "body",
+                "shape": "sphere",
+                "center": self.center,
+                "radius": 0.2,
+                "condition_type": "fixed-state",
+                "density": 1.0,
+                "pressure": P,
+                "hall_cutoff": hall_cutoff,
+            },
+        )
+
+        def const(value):
+            return lambda x, y: value + 0.0 * x
+
+        ph.MHDModel(
+            density=const(1.0),
+            vx=const(0.0),
+            vy=const(0.0),
+            vz=const(0.0),
+            bx=const(B[0]),
+            by=const(B[1]),
+            bz=const(B[2]),
+            p=const(P),
+        )
+        self.simulator = Simulator(sim).initialize()
+        return self.simulator.timeStep()
+
+    def expected(self, hall, whistler_factor=1.0):
+        return expected_dt(
+            hall,
+            self.dl,
+            1.0,
+            0.0,
+            0.0,
+            "spatial",
+            "TVDRK3",
+            CFL,
+            CFL,
+            CFL,
+            whistler_factor=whistler_factor,
+            v=(0.0, 0.0, 0.0),
+        )
+
+    def test_cutoff_covering_domain_gives_hall_off_dt(self):
+        dt = self.cutoff_dt({"radius": 1e3})
+        self.assertAlmostEqual(dt / self.expected(False), 1.0, delta=1e-12)
+
+    def test_cutoff_inside_body_keeps_hall_dt(self):
+        dt = self.cutoff_dt({"radius": 0.05, "taper": 0.0})
+        self.assertAlmostEqual(dt / self.expected(True), 1.0, delta=1e-12)
+
+    def test_cutoff_scales_whistler_rate(self):
+        h = 0.5 * np.sqrt(sum(dx * dx for dx in self.dl))
+        r_far = np.hypot(self.center[0] - 0.025, self.center[1] - 0.05)
+        dt = self.cutoff_dt({"radius": r_far + h - 0.5, "taper": 1.0})
+        self.assertAlmostEqual(
+            dt / self.expected(True, whistler_factor=0.5), 1.0, delta=1e-12
+        )
+
+
+class HallCutoffAdvanceTest(AdaptiveDtCase):
+    cells = (20, 20)
+    dl = (0.1, 0.1)
+    dt = 1e-3
+
+    def advance_once(self, name, hall, hall_cutoff=None):
+        diag_dir = f"phare_outputs/hall_cutoff_advance/{name}"
+        self.register_diag_dir_for_cleanup(diag_dir)
+        body = {
+            "name": "body",
+            "shape": "sphere",
+            "center": (1.0, 1.0),
+            "radius": 0.25,
+            "condition_type": "fixed-state",
+            "density": 1.0,
+            "pressure": P,
+        }
+        if hall_cutoff is not None:
+            body["hall_cutoff"] = hall_cutoff
+        ph.global_vars.sim = None
+        sim = ph.Simulation(
+            interp_order=None,
+            model_options=["MHDModel"],
+            reconstruction=RECONSTRUCTION,
+            limiter="None",
+            riemann="Rusanov",
+            mhd_timestepper="TVDRK3",
+            hall=hall,
+            eta=0.0,
+            nu=0.0,
+            gamma=GAMMA,
+            max_mhd_level=1,
+            time_step=self.dt,
+            time_step_nbr=1,
+            cells=self.cells,
+            dl=self.dl,
+            inner_boundary=body,
+            diag_options={
+                "format": "phareh5",
+                "options": {"dir": diag_dir, "mode": "overwrite"},
+            },
+        )
+        length = self.cells[0] * self.dl[0]
+
+        def wave(amplitude, kx, ky, phase=0.0):
+            def fn(x, y):
+                return amplitude * np.cos(
+                    2 * np.pi * (kx * x + ky * y) / length + phase
+                )
+
+            return fn
+
+        def plus(value, fn):
+            return lambda x, y: value + fn(x, y)
+
+        ph.MHDModel(
+            density=plus(1.0, wave(0.2, 1, 1)),
+            vx=wave(0.05, 0, 1),
+            vy=wave(0.05, 1, 0),
+            vz=wave(0.0, 0, 0),
+            bx=plus(B[0], wave(0.1, 0, 1, 0.3)),
+            by=plus(B[1], wave(0.1, 1, 0, 0.7)),
+            bz=plus(B[2], wave(0.1, 1, 1, 1.1)),
+            p=plus(P, wave(0.0, 0, 0)),
+        )
+        timestamps = [self.dt]
+        ph.ElectromagDiagnostics(quantity="B", write_timestamps=timestamps)
+        for quantity in ("rho", "Etot1"):
+            ph.MHDDiagnostics(quantity=quantity, write_timestamps=timestamps)
+        self.simulator = Simulator(sim).run()
+        self.simulator.reset()
+        self.simulator = None
+        ph.global_vars.sim = None
+        return self.level0(diag_dir)
+
+    @staticmethod
+    def level0(diag_dir):
+        from pyphare.pharesee.hierarchy import hierarchy_from
+
+        out = {}
+        for h5 in sorted(glob.glob(f"{diag_dir}/*.h5")):
+            hier = hierarchy_from(h5_filename=h5)
+            time = hier.times()[-1]
+            for patch in hier.level(0, time).patches:
+                for name, pd in patch.patch_datas.items():
+                    out[(name, tuple(patch.box.lower))] = pd.dataset[:].copy()
+        return out
+
+    def max_difference(self, a, b):
+        self.assertEqual(sorted(a), sorted(b))
+        self.assertTrue(a)
+        difference = 0.0
+        for key, values in a.items():
+            self.assertTrue(np.all(np.isfinite(values)), key)
+            scale = max(1.0, float(np.max(np.abs(values))))
+            difference = max(difference, float(np.max(np.abs(values - b[key]))) / scale)
+        return difference
+
+    def test_cutoff_covering_domain_advances_like_hall_off(self):
+        hall_off = self.advance_once("hall_off", False)
+        cut = self.advance_once("hall_cut", True, {"radius": 1e3})
+        self.assertLess(self.max_difference(hall_off, cut), 1e-14)
+
+    def test_hall_without_cutoff_differs_from_hall_off(self):
+        hall_off = self.advance_once("hall_off_control", False)
+        hall_on = self.advance_once("hall_on", True)
+        self.assertGreater(self.max_difference(hall_off, hall_on), 1e-8)
 
 
 if __name__ == "__main__":

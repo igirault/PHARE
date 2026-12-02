@@ -6,12 +6,15 @@
 #include "core/numerics/ampere/ampere.hpp"
 #include "core/numerics/differential_operators.hpp"
 #include "core/numerics/constrained_transport/non_ideal_electric_field.hpp"
+#include "core/numerics/constrained_transport/hall_cutoff.hpp"
 
 #include "gtest/gtest.h"
 
 #include <array>
 #include <cmath>
+#include <cfenv>
 #include <limits>
+#include <map>
 #include <cstddef>
 #include <cstdint>
 #include <algorithm>
@@ -127,7 +130,8 @@ std::array<double, 3> coordinates(Layout const& layout, Centering_t<Layout> cons
     {
         auto const start = layout.physicalStartIndex(centering[d], static_cast<Direction>(d));
         auto const shift = centering[d] == QtyCentering::dual ? dl[d] / 2 : 0.;
-        x[d] = (static_cast<double>(idx[d]) - static_cast<double>(start)) * dl[d] + shift;
+        x[d]             = layout.origin()[d]
+               + (static_cast<double>(idx[d]) - static_cast<double>(start)) * dl[d] + shift;
     }
     return x;
 }
@@ -157,26 +161,35 @@ struct MHDView
 };
 
 
-template<typename Param>
-struct NonIdealElectricFieldTest : public ::testing::Test
+template<typename Model>
+struct NonIdealSetup
 {
-    using Model                      = Param::Model;
     using Layout                     = Model::GridLayout_t;
     static constexpr std::size_t dim = Layout::dimension;
 
-    Layout layout{leading<dim>(meshSizes), leading<dim>(cellCounts), Point<double, dim>{}};
+    explicit NonIdealSetup(Layout const& layout_)
+        : layout{layout_}
+    {
+    }
+
+    Layout layout;
 
     OwnedVecField<Model> J{layout, MHDQuantity::Vector::J};
     OwnedVecField<Model> B{layout, MHDQuantity::Vector::B};
+    OwnedVecField<Model> B0{layout, MHDQuantity::Vector::B};
     OwnedVecField<Model> E{layout, MHDQuantity::Vector::E};
     OwnedField<Model> rho{layout, MHDQuantity::Scalar::rho};
 
-    void compute(NonIdealInfo const& info)
+    void compute(NonIdealInfo const& info, auto const& B0_, HallCutoff<dim> const& cutoff = {})
     {
         NonIdealState<typename Model::VecField_t> state{E.view};
         MHDView<typename Model::VecField_t, typename Model::Field_t> mhd{J.view, B.view, rho.field};
-        ZeroVecField<typename Model::VecField_t> const B0{MHDQuantity::Vector::B};
-        NonIdealElectricField<Layout>{info, layout}(state, mhd, B0);
+        NonIdealElectricField<Layout>{info, layout, cutoff}(state, mhd, B0_);
+    }
+
+    void compute(NonIdealInfo const& info)
+    {
+        compute(info, ZeroVecField<typename Model::VecField_t>{MHDQuantity::Vector::B});
     }
 
     void fillNonUniform()
@@ -195,10 +208,42 @@ struct NonIdealElectricFieldTest : public ::testing::Test
         });
     }
 
+    void fillB0()
+    {
+        for (std::size_t c = 0; c < 3; ++c)
+            fill(layout, B0.view[c], [&](auto const& x) {
+                return 0.7 - 0.2 * c + 0.3 * std::cos(0.5 * x[0] + 0.9 * x[1] - 0.4 * x[2]);
+            });
+    }
+
     void fillE(double const value)
     {
         for (std::size_t c = 0; c < 3; ++c)
             fill(layout, E.view[c], [&](auto const&) { return value; });
+    }
+
+    std::array<std::vector<double>, 3> copyE() const
+    {
+        std::array<std::vector<double>, 3> out;
+        for (std::size_t c = 0; c < 3; ++c)
+            out[c].assign(E.grids[c].data(), E.grids[c].data() + E.grids[c].size());
+        return out;
+    }
+};
+
+
+template<typename Param>
+struct NonIdealElectricFieldTest : public ::testing::Test,
+                                   public NonIdealSetup<typename Param::Model>
+{
+    using Model                      = Param::Model;
+    using Layout                     = Model::GridLayout_t;
+    static constexpr std::size_t dim = Layout::dimension;
+
+    NonIdealElectricFieldTest()
+        : NonIdealSetup<Model>{
+              Layout{leading<dim>(meshSizes), leading<dim>(cellCounts), Point<double, dim>{}}}
+    {
     }
 };
 
@@ -318,6 +363,85 @@ TYPED_TEST(NonIdealElectricFieldTest, hallDoesNoWork)
 }
 
 
+template<typename Layout, auto srcJ, auto face, typename JField, typename B1Field, typename B0Field,
+         typename RhoField>
+struct ReferenceFaceProduct
+{
+    using type                      = double;
+    constexpr static auto dimension = Layout::dimension;
+
+    double operator()(MeshIndex<dimension> const& p) const
+    {
+        return Layout::template project<srcJ, face>(j, p) * (b1(p) + b0(p))
+               / Layout::template project<MHDQuantity::Scalar::rho, face>(rho, p);
+    }
+
+    JField const& j;
+    B1Field const& b1;
+    B0Field const& b0;
+    RhoField const& rho;
+};
+
+template<typename Layout, auto dst, auto srcJ, auto face>
+double reference_pair(auto const& Ja, auto const& B1b, auto const& B0b, auto const& rho,
+                      MeshIndex<Layout::dimension> const& idx)
+{
+    ReferenceFaceProduct<Layout, srcJ, face, std::decay_t<decltype(Ja)>,
+                         std::decay_t<decltype(B1b)>, std::decay_t<decltype(B0b)>,
+                         std::decay_t<decltype(rho)>> const product{Ja, B1b, B0b, rho};
+    return project<Layout::centering(face), Layout::centering(dst)>(product, idx);
+}
+
+template<typename Layout, auto component>
+double reference_hall(auto const& J, auto const& B1, auto const& B0, auto const& rho,
+                      MeshIndex<Layout::dimension> const& idx)
+{
+    using Scalar = MHDQuantity::Scalar;
+    auto const X = Component::X, Y = Component::Y, Z = Component::Z;
+
+    if constexpr (component == Component::X)
+        return reference_pair<Layout, Scalar::Ex, Scalar::Jy, Scalar::Bz>(J(Y), B1(Z), B0(Z), rho,
+                                                                          idx)
+               - reference_pair<Layout, Scalar::Ex, Scalar::Jz, Scalar::By>(J(Z), B1(Y), B0(Y), rho,
+                                                                            idx);
+    else if constexpr (component == Component::Y)
+        return reference_pair<Layout, Scalar::Ey, Scalar::Jz, Scalar::Bx>(J(Z), B1(X), B0(X), rho,
+                                                                          idx)
+               - reference_pair<Layout, Scalar::Ey, Scalar::Jx, Scalar::Bz>(J(X), B1(Z), B0(Z), rho,
+                                                                            idx);
+    else
+        return reference_pair<Layout, Scalar::Ez, Scalar::Jx, Scalar::By>(J(X), B1(Y), B0(Y), rho,
+                                                                          idx)
+               - reference_pair<Layout, Scalar::Ez, Scalar::Jy, Scalar::Bx>(J(Y), B1(X), B0(X), rho,
+                                                                            idx);
+}
+
+
+TYPED_TEST(NonIdealElectricFieldTest, hallLineKernelMatchesPerIndexReference)
+{
+    using Layout       = TestFixture::Layout;
+    auto const& layout = this->layout;
+    this->fillNonUniform();
+    this->fillB0();
+    auto const& B0 = this->B0;
+
+    this->compute(NonIdealInfo{{0.0, 0.0, HyperMode::constant}, true}, B0.view);
+
+    std::size_t checked = 0;
+    for_N<3>([&](auto i) {
+        constexpr auto component = static_cast<Component>(i());
+        auto const& Ec           = this->E.view(component);
+        for_each_point(physicalBox(layout, layout.centering(Ec)), [&](auto const& idx) {
+            auto const ref = reference_hall<Layout, component>(this->J.view, this->B.view, B0.view,
+                                                               this->rho.field, idx);
+            EXPECT_NEAR(Ec(idx), ref, 1e-13 * std::max(1.0, std::abs(ref)));
+            ++checked;
+        });
+    });
+    EXPECT_GT(checked, 0u);
+}
+
+
 template<typename Layout, typename Field>
 double maxAbsOn(Layout const& layout, Field const& f)
 {
@@ -425,6 +549,366 @@ TYPED_TEST(NonIdealElectricFieldTest, nonIdealLeavesPointsOutsideTheBoxUntouched
             }
     }
     EXPECT_GT(untouched, 0u);
+}
+
+
+template<std::size_t dim>
+double distance(std::array<double, 3> const& x, std::array<double, dim> const& center)
+{
+    double r2 = 0.;
+    for (std::size_t d = 0; d < dim; ++d)
+        r2 += (x[d] - center[d]) * (x[d] - center[d]);
+    return std::sqrt(r2);
+}
+
+template<typename Layout>
+std::array<double, Layout::dimension> domainMiddle(Layout const& layout)
+{
+    std::array<double, Layout::dimension> middle;
+    for (std::size_t d = 0; d < Layout::dimension; ++d)
+        middle[d] = layout.origin()[d] + 0.5 * cellCounts[d] * meshSizes[d];
+    return middle;
+}
+
+template<std::size_t dim>
+double shortestLength()
+{
+    double length = cellCounts[0] * meshSizes[0];
+    for (std::size_t d = 1; d < dim; ++d)
+        length = std::min(length, cellCounts[d] * meshSizes[d]);
+    return length;
+}
+
+template<typename Setup>
+void expectEOnBoxBitwiseEqual(Setup const& setup, std::array<std::vector<double>, 3> const& ref)
+{
+    for (std::size_t c = 0; c < 3; ++c)
+    {
+        auto const& Ec    = setup.E.view[c];
+        auto const* start = setup.E.grids[c].data();
+        for_each_point(physicalBox(setup.layout, setup.layout.centering(Ec)), [&](auto const& idx) {
+            EXPECT_EQ(Ec(idx), ref[c][static_cast<std::size_t>(&Ec(idx) - start)]);
+        });
+    }
+}
+
+template<typename Setup>
+std::array<std::size_t, 3> expectHallScaledByCutoff(Setup& setup,
+                                                    HallCutoff<Setup::dim> const& cutoff)
+{
+    auto const& layout = setup.layout;
+    double const eta   = 0.2;
+    NonIdealInfo const info{{eta, 0.0, HyperMode::constant}, true};
+    setup.fillNonUniform();
+    setup.fillB0();
+    setup.compute(info, setup.B0.view);
+    auto const ref = setup.copyE();
+    setup.compute(info, setup.B0.view, cutoff);
+
+    std::array<std::size_t, 3> counts{};
+    for (std::size_t c = 0; c < 3; ++c)
+    {
+        auto const& Ec       = setup.E.view[c];
+        auto const& Jc       = setup.J.view[c];
+        auto const* start    = setup.E.grids[c].data();
+        auto const centering = layout.centering(Ec);
+        for_each_point(physicalBox(layout, centering), [&](auto const& idx) {
+            auto const x       = coordinates(layout, centering, idx);
+            auto const f       = cutoff.factor(distance(x, cutoff.center));
+            auto const hallRef = ref[c][static_cast<std::size_t>(&Ec(idx) - start)] - eta * Jc(idx);
+            EXPECT_NEAR(Ec(idx) - eta * Jc(idx), f * hallRef,
+                        1e-13 * std::max(1.0, std::abs(hallRef)));
+            ++counts[f == 0. ? 0 : (f == 1. ? 2 : 1)];
+        });
+    }
+    return counts;
+}
+
+
+TEST(HallCutoffTest, hallCutoffFactorValues)
+{
+    HallCutoff<3> const step{std::array<double, 3>{}, 1., 0.};
+    EXPECT_EQ(step.factor(0.999), 0.);
+    EXPECT_EQ(step.factor(1.0), 1.);
+    EXPECT_EQ(step.factor(-0.3), 0.);
+
+    HallCutoff<3> const tapered{std::array<double, 3>{}, 1., 0.5};
+    EXPECT_EQ(tapered.factor(1.25), 0.5);
+    EXPECT_EQ(tapered.factor(0.9), 0.);
+    EXPECT_EQ(tapered.factor(1.5), 1.);
+    EXPECT_EQ(tapered.factor(2.), 1.);
+
+    for (auto const& cutoff : {step, tapered})
+    {
+        double previous = cutoff.factor(0.);
+        for (int i = 1; i < 1000; ++i)
+        {
+            double const f = cutoff.factor(3. * i / 999.);
+            EXPECT_GE(f, previous);
+            previous = f;
+        }
+    }
+}
+
+
+TEST(HallCutoffTest, stepCutoffRaisesNoFloatingPointException)
+{
+    double volatile zero = 0.;
+    HallCutoff<3> const step{std::array<double, 3>{}, 1., zero};
+    EXPECT_EQ(step.inverseTaper, 0.);
+
+    std::vector<double> radii(64);
+    for (std::size_t i = 0; i < radii.size(); ++i)
+        radii[i] = zero + 2. * static_cast<double>(i) / static_cast<double>(radii.size() - 1);
+    std::vector<double> factors(radii.size());
+
+    std::feclearexcept(FE_ALL_EXCEPT);
+    for (std::size_t i = 0; i < radii.size(); ++i)
+        factors[i] = step.factor(radii[i]);
+    EXPECT_FALSE(std::fetestexcept(FE_DIVBYZERO | FE_INVALID));
+
+    for (std::size_t i = 0; i < radii.size(); ++i)
+        EXPECT_EQ(factors[i], radii[i] >= 1. ? 1. : 0.);
+}
+
+
+TYPED_TEST(NonIdealElectricFieldTest, hallMaskedByCutoff)
+{
+    static constexpr auto dim = TestFixture::dim;
+    double const radius       = 0.25 * shortestLength<dim>();
+    HallCutoff<dim> const cutoff{domainMiddle(this->layout), radius, 0.2 * radius};
+
+    auto const counts = expectHallScaledByCutoff(*this, cutoff);
+    EXPECT_GT(counts[0], 0u);
+    EXPECT_GT(counts[1], 0u);
+    EXPECT_GT(counts[2], 0u);
+}
+
+
+template<typename Layout>
+Layout shiftedLayout(int const neighbour = 0)
+{
+    static constexpr auto dim = Layout::dimension;
+    auto origin               = leading<dim>(std::array<double, 3>{1.0, 2.0, 3.0});
+    std::array<int, dim> lower, upper;
+    for (std::size_t d = 0; d < dim; ++d)
+    {
+        lower[d] = static_cast<int>(std::lround(origin[d] / meshSizes[d]));
+        upper[d] = lower[d] + static_cast<int>(cellCounts[d]) - 1;
+    }
+    lower[dim - 1] += neighbour * static_cast<int>(cellCounts[dim - 1]);
+    upper[dim - 1] += neighbour * static_cast<int>(cellCounts[dim - 1]);
+    origin[dim - 1] += neighbour * cellCounts[dim - 1] * meshSizes[dim - 1];
+    return Layout{leading<dim>(meshSizes), leading<dim>(cellCounts), Point<double, dim>{origin},
+                  Box<int, dim>{lower, upper}};
+}
+
+
+TYPED_TEST(NonIdealElectricFieldTest, hallMaskedByCutoffWithShiftedOrigin)
+{
+    using Model               = TestFixture::Model;
+    using Layout              = TestFixture::Layout;
+    static constexpr auto dim = TestFixture::dim;
+
+    NonIdealSetup<Model> setup{shiftedLayout<Layout>()};
+
+    double const radius = 0.25 * shortestLength<dim>();
+    HallCutoff<dim> const cutoff{domainMiddle(setup.layout), radius, 0.2 * radius};
+
+    auto const counts = expectHallScaledByCutoff(setup, cutoff);
+    EXPECT_GT(counts[0], 0u);
+    EXPECT_GT(counts[1], 0u);
+    EXPECT_GT(counts[2], 0u);
+}
+
+
+template<typename Layout, typename Field, std::size_t dim>
+std::array<std::size_t, 3>
+expectLineMatchesNodeCoordinates(Layout const& layout, Field const& field,
+                                 HallCutoff<dim> const& cutoff, double const outward)
+{
+    std::array<std::size_t, 3> counts{};
+    layout.evalOnSpans(field, [&](MeshIndex<dim> const& first, std::uint32_t const n) {
+        auto const f = cutoff.line(layout, field, first, outward);
+        for (std::uint32_t k = 0; k < n; ++k)
+        {
+            auto idx = first;
+            idx[dim - 1] += k;
+            auto const x = layout.fieldNodeCoordinates(field, layout.localToAMR(idx));
+            double r2    = 0.;
+            for (std::size_t d = 0; d < dim; ++d)
+                r2 += (x[d] - cutoff.center[d]) * (x[d] - cutoff.center[d]);
+            double const expected = cutoff.factor(std::sqrt(r2) + outward);
+#if defined(__clang__)
+            EXPECT_EQ(f(k), expected);
+#else
+            EXPECT_NEAR(f(k), expected, 1e-12);
+#endif
+            ++counts[expected == 0. ? 0 : (expected == 1. ? 2 : 1)];
+        }
+    });
+    return counts;
+}
+
+
+TYPED_TEST(NonIdealElectricFieldTest, hallCutoffLineMatchesNodeCoordinatesBitwise)
+{
+    using Model               = TestFixture::Model;
+    using Layout              = TestFixture::Layout;
+    static constexpr auto dim = TestFixture::dim;
+
+    NonIdealSetup<Model> setup{shiftedLayout<Layout>()};
+    auto const& layout  = setup.layout;
+    auto const center   = domainMiddle(layout);
+    double const radius = 0.3 * shortestLength<dim>();
+
+    for (double const taper : {0., 0.2 * radius})
+        for (double const outward : {0., 0.37 * meshSizes[0]})
+        {
+            HallCutoff<dim> const cutoff{center, radius, taper};
+            std::array<std::size_t, 3> counts{};
+            auto const check = [&](auto const& field) {
+                auto const fieldCounts
+                    = expectLineMatchesNodeCoordinates(layout, field, cutoff, outward);
+                for (std::size_t i = 0; i < 3; ++i)
+                    counts[i] += fieldCounts[i];
+            };
+            for (std::size_t c = 0; c < 3; ++c)
+            {
+                check(setup.E.view[c]);
+                check(setup.B.view[c]);
+            }
+            check(setup.rho.field);
+            EXPECT_GT(counts[0], 0u);
+            EXPECT_GT(counts[2], 0u);
+            if (taper > 0.)
+            {
+                EXPECT_GT(counts[1], 0u);
+            }
+            else
+            {
+                EXPECT_EQ(counts[1], 0u);
+            }
+        }
+}
+
+
+template<typename Layout, typename Field, std::size_t dim>
+std::map<std::array<int, dim>, double>
+lineFactorsByAMRIndex(Layout const& layout, Field const& field, HallCutoff<dim> const& cutoff)
+{
+    std::map<std::array<int, dim>, double> factors;
+    layout.evalOnSpans(field, [&](MeshIndex<dim> const& first, std::uint32_t const n) {
+        auto const f = cutoff.line(layout, field, first);
+        for (std::uint32_t k = 0; k < n; ++k)
+        {
+            auto idx = first;
+            idx[dim - 1] += k;
+            auto const amr = layout.localToAMR(idx);
+            std::array<int, dim> key;
+            for (std::size_t d = 0; d < dim; ++d)
+                key[d] = amr[d];
+            factors[key] = f(k);
+        }
+    });
+    return factors;
+}
+
+
+TYPED_TEST(NonIdealElectricFieldTest, hallCutoffLineEqualOnSharedEdge)
+{
+    using Model               = TestFixture::Model;
+    using Layout              = TestFixture::Layout;
+    static constexpr auto dim = TestFixture::dim;
+
+    NonIdealSetup<Model> left{shiftedLayout<Layout>()};
+    NonIdealSetup<Model> right{shiftedLayout<Layout>(1)};
+    double const radius = 0.3 * shortestLength<dim>();
+    auto center         = domainMiddle(left.layout);
+    center[dim - 1] += 0.5 * cellCounts[dim - 1] * meshSizes[dim - 1] - 1.1 * radius;
+
+    for (double const taper : {0., 0.2 * radius})
+    {
+        HallCutoff<dim> const cutoff{center, radius, taper};
+        std::size_t shared = 0, partial = 0;
+        auto const check = [&](auto const& leftField, auto const& rightField) {
+            auto const a = lineFactorsByAMRIndex(left.layout, leftField, cutoff);
+            auto const b = lineFactorsByAMRIndex(right.layout, rightField, cutoff);
+            for (auto const& [key, value] : a)
+                if (auto const it = b.find(key); it != b.end())
+                {
+                    EXPECT_EQ(value, it->second);
+                    ++shared;
+                    partial += value > 0. && value < 1.;
+                }
+        };
+        for (std::size_t c = 0; c < 3; ++c)
+        {
+            check(left.E.view[c], right.E.view[c]);
+            check(left.B.view[c], right.B.view[c]);
+        }
+        check(left.rho.field, right.rho.field);
+        EXPECT_GT(shared, 0u);
+        if (taper > 0.)
+        {
+            EXPECT_GT(partial, 0u);
+        }
+    }
+}
+
+
+TYPED_TEST(NonIdealElectricFieldTest, hallCutoffFarAwayIsBitwiseNoCutoff)
+{
+    static constexpr auto dim = TestFixture::dim;
+    auto center               = domainMiddle(this->layout);
+    center[0]                 = 1e3;
+    HallCutoff<dim> const cutoff{center, 1., 0.5};
+    NonIdealInfo const info{{0.2, 0.01, HyperMode::spatial}, true};
+
+    this->fillNonUniform();
+    this->fillB0();
+    this->compute(info, this->B0.view);
+    auto const ref = this->copyE();
+    this->compute(info, this->B0.view, cutoff);
+
+    for (std::size_t c = 0; c < 3; ++c)
+        EXPECT_EQ(cutoff.coverage(this->layout, this->E.view[c]), HallCoverage::all);
+    expectEOnBoxBitwiseEqual(*this, ref);
+}
+
+
+TYPED_TEST(NonIdealElectricFieldTest, hallCutoffCoveringAllIsBitwiseHallOff)
+{
+    static constexpr auto dim = TestFixture::dim;
+    HallCutoff<dim> const cutoff{domainMiddle(this->layout), 1e3, 0.5};
+
+    this->fillNonUniform();
+    this->fillB0();
+    this->compute(NonIdealInfo{{0.2, 0.01, HyperMode::spatial}, false}, this->B0.view);
+    auto const ref = this->copyE();
+    this->compute(NonIdealInfo{{0.2, 0.01, HyperMode::spatial}, true}, this->B0.view, cutoff);
+
+    for (std::size_t c = 0; c < 3; ++c)
+        EXPECT_EQ(cutoff.coverage(this->layout, this->E.view[c]), HallCoverage::none);
+    expectEOnBoxBitwiseEqual(*this, ref);
+}
+
+
+TYPED_TEST(NonIdealElectricFieldTest, hallCutoffPartialAtBoxEdge)
+{
+    static constexpr auto dim = TestFixture::dim;
+    double const radius = 1., taper = 0.5;
+    auto center = domainMiddle(this->layout);
+    center[0]   = -(radius + taper) + 0.5 * meshSizes[0];
+    HallCutoff<dim> const cutoff{center, radius, taper};
+
+    EXPECT_EQ(cutoff.coverage(this->layout, this->E.view[0]), HallCoverage::all);
+    EXPECT_EQ(cutoff.coverage(this->layout, this->E.view[1]), HallCoverage::partial);
+    EXPECT_EQ(cutoff.coverage(this->layout, this->E.view[2]), HallCoverage::partial);
+
+    auto const counts = expectHallScaledByCutoff(*this, cutoff);
+    EXPECT_EQ(counts[0], 0u);
+    EXPECT_GT(counts[1], 0u);
 }
 
 } // namespace PHARE::core
