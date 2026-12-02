@@ -2,13 +2,17 @@
 #define PHARE_CORE_NUMERICS_CONSTRAINED_TRANSPORT_NON_IDEAL_ELECTRIC_FIELD_HPP
 
 #include "core/data/field/zero_field.hpp"
+#include "core/data/grid/gridlayoutdefs.hpp"
+#include "core/data/ndarray/ndarray_vector.hpp"
 #include "core/data/vecfield/vecfield_component.hpp"
 #include "core/def.hpp"
 #include "core/models/quantities/mhd_quantities.hpp"
+#include "core/numerics/constrained_transport/hall_cutoff.hpp"
 #include "core/numerics/differential_operators.hpp"
 #include "core/numerics/ohm/ohm.hpp"
 #include "core/utilities/index/index.hpp"
 #include "core/utilities/meta/for_N.hpp"
+#include "core/utilities/scratch.hpp"
 
 #include <algorithm>
 #include <array>
@@ -53,9 +57,11 @@ class NonIdealElectricField : NonIdealInfo // private: the kernel uses its setti
 public:
     using Info_t = NonIdealInfo;
 
-    NonIdealElectricField(NonIdealInfo const& info, GridLayout const& layout)
+    NonIdealElectricField(NonIdealInfo const& info, GridLayout const& layout,
+                          HallCutoff<dimension> const& cutoff = {})
         : NonIdealInfo{info}
         , layout_{layout}
+        , cutoff_{cutoff}
     {
     }
 
@@ -71,14 +77,7 @@ public:
             auto& Ec                 = E(component);
             auto const& Jc           = J(component);
 
-            bool first       = true;
-            auto const write = [&](auto const& term) {
-                if (first)
-                    onBox_<Pass::assign>(Ec, term);
-                else
-                    onBox_<Pass::add>(Ec, term);
-                first = false;
-            };
+            bool first            = true;
             auto const writeLines = [&](auto const& lineTerm) {
                 if (first)
                     onLines_<Pass::assign>(Ec, lineTerm);
@@ -95,7 +94,16 @@ public:
             if (isHyperResistive)
                 writeHyperResistive_<component>(writeLines, Jc, B1, B0, rho);
             if (isHall)
-                write([&](auto const& idx) { return hall_<component>(J, B1, B0, rho, idx); });
+                switch (cutoff_.coverage(layout_, Ec))
+                {
+                    case HallCoverage::none: break;
+                    case HallCoverage::all:
+                        writeHall_<component, false>(writeLines, Ec, J, B1, B0, rho);
+                        break;
+                    case HallCoverage::partial:
+                        writeHall_<component, true>(writeLines, Ec, J, B1, B0, rho);
+                        break;
+                }
             if (first)
                 layout_.evalOnBox(Ec, [&](auto&... args) { Ec(args...) = 0.; });
         });
@@ -106,18 +114,6 @@ private:
 
     // one pass over the E_c edges per active term, so each loop is compiled for that term only;
     // the first active term writes E_c, the next ones add to it
-    template<Pass pass>
-    void onBox_(auto& Ec, auto const& term) const
-    {
-        layout_.evalOnBox(Ec, [&](auto&... args) {
-            MeshIndex<dimension> idx{args...};
-            if constexpr (pass == Pass::assign)
-                Ec(idx) = term(idx);
-            else
-                Ec(idx) += term(idx);
-        });
-    }
-
     template<Pass pass>
     void onLines_(auto& Ec, auto const& lineTerm) const
     {
@@ -177,44 +173,87 @@ private:
         };
     }
 
-    template<auto src, auto face>
-    static double toFace_(auto const& field, MeshIndex<dimension> const& p)
-    {
-        return GridLayout::template project<src, face>(field, p);
-    }
-
-    // One term J_a B_b / rho of (J x B)_dst, formed on the face that stores B_b, then
-    // averaged to the E_dst edge. B_b enters two components of E: E_dst with J_a and E_a
-    // with J_dst. Both terms are formed on the same B_b face with the same B_b / rho, so
-    // their contributions to sum_edges J.E cancel: the Hall field does no work.
-    // See doc/source/numerics/mhd_finite_volume.rst.
-    template<Component dst, Component a, Component b>
-    static double jbOverRho_(auto const& J, auto const& B1, auto const& B0, auto const& rho,
-                             MeshIndex<dimension> idx)
-    {
-        constexpr auto Ja   = MHDQuantity::J()[static_cast<std::size_t>(a)];
-        constexpr auto Bb   = MHDQuantity::B()[static_cast<std::size_t>(b)];
-        constexpr auto Edst = MHDQuantity::E()[static_cast<std::size_t>(dst)];
-        constexpr auto Rho  = MHDQuantity::Scalar::rho;
-
-        auto const onBFace = [&](MeshIndex<dimension> const& p) {
-            auto const ja        = toFace_<Ja, Bb>(J(a), p); // J_a averaged onto the B_b face
-            auto const rhoOnFace = toFace_<Rho, Bb>(rho, p); // rho averaged onto the B_b face
-            auto const bb        = B1(b)(p) + B0(b)(p);
-            return ja * bb / rhoOnFace;
-        };
-        return GridLayout::template project<Bb, Edst>(onBFace, idx);
-    }
-
     // Hall field (J x B) / rho on the edges of E_c:
     // (J x B)_c = J_a B_b - J_b B_a, with (c, a, b) cyclic: (X,Y,Z), (Y,Z,X), (Z,X,Y).
-    template<Component c>
-    double hall_(auto const& J, auto const& B1, auto const& B0, auto const& rho,
-                 MeshIndex<dimension> idx) const
+    // One term J_a B_b / rho is formed on the face that stores B_b, then averaged to the E_c
+    // edge. B_b enters two components of E: E_c with J_a and E_a with J_c. Both terms are formed
+    // on the same B_b face with the same B_b / rho, so their contributions to sum_edges J.E
+    // cancel: the Hall field does no work. See doc/source/numerics/mhd_finite_volume.rst.
+    // masked: the field is multiplied by the cutoff factor at the edge.
+    template<auto component, bool masked>
+    void writeHall_(auto const& writeLines, auto const& Ec, auto const& J, auto const& B1,
+                    auto const& B0, auto const& rho) const
     {
-        constexpr auto a = static_cast<Component>((static_cast<std::size_t>(c) + 1) % 3);
-        constexpr auto b = static_cast<Component>((static_cast<std::size_t>(c) + 2) % 3);
-        return jbOverRho_<c, a, b>(J, B1, B0, rho, idx) - jbOverRho_<c, b, a>(J, B1, B0, rho, idx);
+        using Scalar = MHDQuantity::Scalar;
+        using enum Component;
+
+        auto const write = [&]<auto dst, auto srcA, auto faceA, auto srcB, auto faceB>(
+                               auto const& Ja, auto const& B1a, auto const& B0a, auto const& Jb,
+                               auto const& B1b, auto const& B0b) {
+            Scratch<double> bufferA{B1a.size()}, bufferB{B1b.size()};
+            auto const a = faceProducts_<dst, srcA, faceA>(Ec, Ja, B1a, B0a, rho, bufferA);
+            auto const b = faceProducts_<dst, srcB, faceB>(Ec, Jb, B1b, B0b, rho, bufferB);
+
+            writeLines([&](MeshIndex<dimension> const& start) {
+                auto const p = GridLayout::template projectLine<faceA, dst>(a, start);
+                auto const q = GridLayout::template projectLine<faceB, dst>(b, start);
+
+                if constexpr (masked)
+                    return [p, q, f = cutoff_.line(layout_, Ec, start)](std::uint32_t const k)
+                               PHARE_LAMBDA_ALWAYS_INLINE { return f(k) * (p(k) - q(k)); };
+                else
+                    return [p, q](std::uint32_t const k)
+                               PHARE_LAMBDA_ALWAYS_INLINE { return p(k) - q(k); };
+            });
+        };
+
+        if constexpr (component == X)
+            write.template operator()<Scalar::Ex, Scalar::Jy, Scalar::Bz, Scalar::Jz, Scalar::By>(
+                J(Y), B1(Z), B0(Z), J(Z), B1(Y), B0(Y));
+        else if constexpr (component == Y)
+            write.template operator()<Scalar::Ey, Scalar::Jz, Scalar::Bx, Scalar::Jx, Scalar::Bz>(
+                J(Z), B1(X), B0(X), J(X), B1(Z), B0(Z));
+        else
+            write.template operator()<Scalar::Ez, Scalar::Jx, Scalar::By, Scalar::Jy, Scalar::Bx>(
+                J(X), B1(Y), B0(Y), J(Y), B1(X), B0(X));
+    }
+
+    // J_s (B1_s + B0_s) / rho on the faces of B_s that the E_c edges read
+    template<auto dst, auto srcJ, auto face>
+    auto faceProducts_(auto const& Ec, auto const& Js, auto const& B1s, auto const& B0s,
+                       auto const& rho, Scratch<double>& buffer) const
+    {
+        constexpr auto outer
+            = recenteringStencil<GridLayout::centering(face), GridLayout::centering(dst)>();
+
+        auto faces = layout_.domainBoxFor(Ec);
+        for (std::size_t d = 0; d < dimension; ++d)
+        {
+            int lower = 0, upper = 0;
+            for (auto const& wp : outer)
+            {
+                lower = std::min(lower, wp.indexes[d]);
+                upper = std::max(upper, wp.indexes[d]);
+            }
+            faces.lower[d] -= static_cast<std::uint32_t>(-lower);
+            faces.upper[d] += static_cast<std::uint32_t>(upper);
+        }
+
+        NdArrayView<dimension, double> product{buffer.data(), B1s.shape()};
+        GridLayout::evalOnSpans(
+            faces, [&](MeshIndex<dimension> const& start, std::uint32_t const n) {
+                double* pr       = &product(start);
+                auto const j     = GridLayout::template projectLine<srcJ, face>(Js, start);
+                double const* b1 = &B1s(start);
+                auto const b0    = field_line(B0s, start);
+                auto const r
+                    = GridLayout::template projectLine<MHDQuantity::Scalar::rho, face>(rho, start);
+
+                PHARE_VECTORIZE_IVDEP
+                for (std::uint32_t k = 0; k < n; ++k)
+                    pr[k] = j(k) * (b1[k] + b0[k]) / r(k);
+            });
+        return product;
     }
 
     // the hyper-resistive coefficient on the line from start, as coef(k)
@@ -260,6 +299,7 @@ private:
     }
 
     GridLayout layout_;
+    HallCutoff<dimension> cutoff_;
 };
 
 } // namespace PHARE::core

@@ -19,8 +19,10 @@ _keys = {
     "electric_field",
     "parallel_velocity",
     "max_level",
+    "hall_cutoff",
 }
 _safe_state_keys = {"density", "pressure", "velocity", "B1"}
+_hall_cutoff_keys = {"radius", "taper"}
 
 
 def _positive(name, value):
@@ -60,6 +62,12 @@ class InactiveSafeState:
 
 
 @dataclass(frozen=True)
+class HallCutoff:
+    radius: float
+    taper: float = 0.0
+
+
+@dataclass(frozen=True)
 class InnerBoundary:
     name: str
     center: tuple
@@ -72,6 +80,7 @@ class InnerBoundary:
     electric_field: str = "zero"
     parallel_velocity: str = "zero-gradient"
     max_level: int | None = None
+    hall_cutoff: HallCutoff | None = None
 
     def populate_dict(self, dp):
         base = "simulation/inner_boundary"
@@ -87,6 +96,9 @@ class InnerBoundary:
             dp.add_double(f"{base}/pressure", self.pressure)
         if self.max_level is not None:
             dp.add_int(f"{base}/max_level", self.max_level)
+        if self.hall_cutoff is not None:
+            dp.add_double(f"{base}/hall_cutoff/radius", self.hall_cutoff.radius)
+            dp.add_double(f"{base}/hall_cutoff/taper", self.hall_cutoff.taper)
 
         safe = f"{base}/inactive_safe_state"
         dp.add_double(f"{safe}/density", self.safe_state.density)
@@ -111,6 +123,27 @@ def _resolve_safe_state(safe):
         pressure=_positive("inactive_safe_state pressure", safe.get("pressure", 1.0)),
         velocity=_vec3("velocity", safe.get("velocity", 0.0)),
         B1=_vec3("B1", safe.get("B1", 0.0)),
+    )
+
+
+def _resolve_hall_cutoff(cutoff):
+    if not isinstance(cutoff, dict):
+        raise TypeError("Error: inner_boundary 'hall_cutoff' must be a dict")
+    unknown = set(cutoff) - _hall_cutoff_keys
+    if unknown:
+        raise ValueError(
+            f"Error: invalid inner_boundary hall_cutoff keys {sorted(unknown)}, "
+            f"valid keys are {sorted(_hall_cutoff_keys)}"
+        )
+    if "radius" not in cutoff:
+        raise ValueError("Error: inner_boundary hall_cutoff requires 'radius'")
+    taper = float(cutoff.get("taper", 0.0))
+    if not math.isfinite(taper) or taper < 0:
+        raise ValueError(
+            f"Error: inner_boundary hall_cutoff taper must be finite and >= 0, got {taper}"
+        )
+    return HallCutoff(
+        radius=_positive("hall_cutoff radius", cutoff["radius"]), taper=taper
     )
 
 
@@ -190,5 +223,8 @@ def resolve_inner_boundary(ndim, **kwargs):
             _non_negative_int("max_level", ib["max_level"])
             if "max_level" in ib
             else None
+        ),
+        hall_cutoff=(
+            _resolve_hall_cutoff(ib["hall_cutoff"]) if "hall_cutoff" in ib else None
         ),
     )
