@@ -14,6 +14,7 @@
 #include "core/data/ndarray/ndarray_vector.hpp"
 #include "core/models/external_field_updater_defs.hpp"
 
+#include "core/numerics/constrained_transport/hall_cutoff.hpp"
 #include "core/numerics/primite_conservative_converter/mhd_conversion.hpp"
 
 #include "initializer/data_provider.hpp"
@@ -70,11 +71,13 @@ public:
                          std::vector<scalar_qty> const& scalarQuantities,
                          std::vector<vector_qty> const& vectorQuantities, double gamma,
                          FixedStateValues const& fixedState, SafeStateValues const& safe = {},
-                         ElectricFieldCondition electricField = ElectricFieldCondition::Zero,
-                         ParallelVelocity parallelVelocity    = ParallelVelocity::ZeroGradient)
+                         ElectricFieldCondition electricField    = ElectricFieldCondition::Zero,
+                         ParallelVelocity parallelVelocity       = ParallelVelocity::ZeroGradient,
+                         HallCutoff<dimension> const& hallCutoff = {})
         : geometry_{std::move(geometry)}
         , meshData_{geometry_->name()}
         , gamma_{gamma}
+        , hallCutoff_{hallCutoff}
     {
         factory_type::create(conditionType, scalarQuantities, vectorQuantities, scalarBCs_,
                              vectorBCs_, gamma_, fixedState, electricField, parallelVelocity);
@@ -188,9 +191,24 @@ public:
                 ? ibDict["parallel_velocity"].template to<std::string>()
                 : std::string{"zero-gradient"});
 
+        HallCutoff<dimension> hallCutoff{};
+        if (ibDict.contains("hall_cutoff"))
+        {
+            auto const* sphere
+                = dynamic_cast<SphereInnerBoundary<dimension> const*>(geometry.get());
+            if (!sphere)
+                throw std::runtime_error("inner_boundary: hall_cutoff requires a sphere");
+            auto const& cutoff = ibDict["hall_cutoff"];
+            std::array<double, dimension> center;
+            for (std::size_t d = 0; d < dimension; ++d)
+                center[d] = sphere->center()[d];
+            hallCutoff = HallCutoff<dimension>{center, cutoff["radius"].template to<double>(),
+                                               cppdict::get_value(cutoff, "taper", 0.0)};
+        }
+
         return std::make_unique<InnerBoundaryManager>(
             std::move(geometry), condType, scalarQuantities, vectorQuantities, gamma, fixedState,
-            safe, electricField, parallelVelocity);
+            safe, electricField, parallelVelocity, hallCutoff);
     }
 
     void checkDipoleCoreBelowGhosts(initializer::PHAREDict const& dict,
@@ -325,6 +343,8 @@ public:
     NO_DISCARD mesh_data_type const& getMeshData() const { return meshData_; }
 
     NO_DISCARD geometry_type const& getGeometry() const { return *geometry_; }
+
+    NO_DISCARD HallCutoff<dimension> const& hallCutoff() const { return hallCutoff_; }
 
     NO_DISCARD bool isUsable() const { return meshData_.isUsable(); }
 
@@ -526,6 +546,7 @@ private:
     std::unique_ptr<geometry_type> geometry_;
     mesh_data_type meshData_;
     double gamma_;
+    HallCutoff<dimension> hallCutoff_;
     scalar_bc_map_type scalarBCs_;
     vector_bc_map_type vectorBCs_;
     bool needsMomentExchange_ = false;
