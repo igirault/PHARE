@@ -459,7 +459,7 @@ namespace amr
                 {
                     auto const& cellStatus = ibm.getMeshData().cellStatusField();
                     copyCovered(layoutFromPatch<GridLayoutT>(*patch),
-                                [&](auto const& idx) { return isEvolved_(cellStatus(idx)); });
+                                [&](auto const& idx) { return core::isEvolved(cellStatus(idx)); });
                 }
             }
             else
@@ -1053,12 +1053,6 @@ namespace amr
             std::make_shared<VecFieldCoarsenOp<ConservativeCellCoarsener<dimension>>>()};
         CoarsenOp_ptr maxCellCoarseningOp_{
             std::make_shared<FieldCoarseningOp<MaxCellCoarsener<dimension>>>()};
-
-        static bool isEvolved_(double const status)
-        {
-            return status == core::toDouble(core::ElemStatus::Fluid)
-                   or status == core::toDouble(core::ElemStatus::Cut);
-        }
 
         using FieldRefinePatchStrategyT = FieldRefinePatchStrategy<FieldDataT, BoundaryManagerT>;
         using VectorFieldRefinePatchStrategyT
