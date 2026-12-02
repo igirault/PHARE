@@ -196,8 +196,7 @@ TEST(ForbiddenRuns, marginWidensTheRegion)
     auto const wide   = reference<3>(sphere3, grid, {}, dx3, 3);
     EXPECT_GT(count(wide), count(narrow));
     for (std::size_t i = 0; i < narrow.size(); ++i)
-        if (narrow[i])
-            EXPECT_TRUE(wide[i]);
+        EXPECT_TRUE(!narrow[i] || wide[i]);
 }
 
 TEST(ForbiddenRuns, axisReach)
@@ -282,10 +281,8 @@ TEST(SnappedRuns, containTheUnsnappedRegionAndStayWithinTheWiderMargin)
         EXPECT_GT(count(snapped), count(cell));
         for (std::size_t i = 0; i < snapped.size(); ++i)
         {
-            if (cell[i])
-                EXPECT_TRUE(snapped[i]);
-            if (snapped[i])
-                EXPECT_TRUE(wider[i]);
+            EXPECT_TRUE(!cell[i] || snapped[i]);
+            EXPECT_TRUE(!snapped[i] || wider[i]);
         }
     }
 }
