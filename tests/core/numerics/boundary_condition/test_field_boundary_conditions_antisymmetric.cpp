@@ -15,12 +15,12 @@ TEST_F(FieldBC1D, AntiSymmetricScalarEquivalentToDirichletZero)
         refField(i) = (i >= physStart && i <= physEnd) ? interiorValue : ghostSentinel;
     FieldBoundaryConditionDirichlet<Field1D, GridLayout1D> dirichlet{
         0.0, DirichletExtrapolation::Linear};
-    dirichlet.apply(refField, BoundaryLocation::XLower, lowerGhostCellBox(), layout, 0.0);
-    dirichlet.apply(refField, BoundaryLocation::XUpper, upperGhostCellBox(), layout, 0.0);
+    dirichlet.apply(refField, BoundaryLocation::XLower, lowerGhostCellBox(), layout, {.time = 0.0});
+    dirichlet.apply(refField, BoundaryLocation::XUpper, upperGhostCellBox(), layout, {.time = 0.0});
 
     FieldBoundaryConditionAntiSymmetric<Field1D, GridLayout1D> antisym;
-    antisym.apply(field, BoundaryLocation::XLower, lowerGhostCellBox(), layout, 0.0);
-    antisym.apply(field, BoundaryLocation::XUpper, upperGhostCellBox(), layout, 0.0);
+    antisym.apply(field, BoundaryLocation::XLower, lowerGhostCellBox(), layout, {.time = 0.0});
+    antisym.apply(field, BoundaryLocation::XUpper, upperGhostCellBox(), layout, {.time = 0.0});
 
     for (std::uint32_t i = 0; i < grid.shape()[0]; ++i)
         EXPECT_DOUBLE_EQ(field(i), refField(i)) << "at index " << i;
@@ -30,8 +30,8 @@ TEST_F(FieldBC1D, AntiSymmetricScalarEquivalentToDirichletZero)
 TEST_F(VecFieldBC1D, AntiSymmetricNormalComponentBxSetToNeumann)
 {
     FieldBoundaryConditionAntiSymmetric<VecField1D, GridLayout1D> bc;
-    bc.apply(B, BoundaryLocation::XLower, lowerGhostCellBox(), layout, 0.0);
-    bc.apply(B, BoundaryLocation::XUpper, upperGhostCellBox(), layout, 0.0);
+    bc.apply(B, BoundaryLocation::XLower, lowerGhostCellBox(), layout, {.time = 0.0});
+    bc.apply(B, BoundaryLocation::XUpper, upperGhostCellBox(), layout, {.time = 0.0});
 
     auto& Bx                  = B[0];
     auto bxQty                = HybridQuantity::Scalar::Bx;
@@ -44,8 +44,8 @@ TEST_F(VecFieldBC1D, AntiSymmetricNormalComponentBxSetToNeumann)
 TEST_F(VecFieldBC1D, AntiSymmetricTangentialComponentsByBzSetToDirichletZero)
 {
     FieldBoundaryConditionAntiSymmetric<VecField1D, GridLayout1D> bc;
-    bc.apply(B, BoundaryLocation::XLower, lowerGhostCellBox(), layout, 0.0);
-    bc.apply(B, BoundaryLocation::XUpper, upperGhostCellBox(), layout, 0.0);
+    bc.apply(B, BoundaryLocation::XLower, lowerGhostCellBox(), layout, {.time = 0.0});
+    bc.apply(B, BoundaryLocation::XUpper, upperGhostCellBox(), layout, {.time = 0.0});
 
     auto byQty              = HybridQuantity::Scalar::By;
     std::uint32_t byPhysEnd = layout.physicalEndIndex(byQty, Direction::X);
@@ -62,8 +62,8 @@ TEST_F(VecFieldBC1D, AntiSymmetricTangentialComponentsByBzSetToDirichletZero)
 TEST_F(VecFieldBC2D, AntiSymmetricAtXBoundaries)
 {
     FieldBoundaryConditionAntiSymmetric<VecField2D, GridLayout2D> bc;
-    bc.apply(B, BoundaryLocation::XLower, xLowerGhostCellBox2D(), layout, 0.0);
-    bc.apply(B, BoundaryLocation::XUpper, xUpperGhostCellBox2D(), layout, 0.0);
+    bc.apply(B, BoundaryLocation::XLower, xLowerGhostCellBox2D(), layout, {.time = 0.0});
+    bc.apply(B, BoundaryLocation::XUpper, xUpperGhostCellBox2D(), layout, {.time = 0.0});
 
     {
         auto& Bx          = B[0];
@@ -100,8 +100,8 @@ TEST_F(VecFieldBC2D, AntiSymmetricAtXBoundaries)
 TEST_F(VecFieldBC2D, AntiSymmetricAtYBoundaries)
 {
     FieldBoundaryConditionAntiSymmetric<VecField2D, GridLayout2D> bc;
-    bc.apply(B, BoundaryLocation::YLower, yLowerGhostCellBox2D(), layout, 0.0);
-    bc.apply(B, BoundaryLocation::YUpper, yUpperGhostCellBox2D(), layout, 0.0);
+    bc.apply(B, BoundaryLocation::YLower, yLowerGhostCellBox2D(), layout, {.time = 0.0});
+    bc.apply(B, BoundaryLocation::YUpper, yUpperGhostCellBox2D(), layout, {.time = 0.0});
 
     {
         auto& By          = B[1];
@@ -139,8 +139,8 @@ TEST_F(VecFieldBC2D, AntiSymmetricAtYBoundaries)
 TEST_F(VecFieldBC3D, AntiSymmetricAtZBoundaries)
 {
     FieldBoundaryConditionAntiSymmetric<VecField3D, GridLayout3D> bc;
-    bc.apply(B, BoundaryLocation::ZLower, zLowerGhostCellBox3D(), layout, 0.0);
-    bc.apply(B, BoundaryLocation::ZUpper, zUpperGhostCellBox3D(), layout, 0.0);
+    bc.apply(B, BoundaryLocation::ZLower, zLowerGhostCellBox3D(), layout, {.time = 0.0});
+    bc.apply(B, BoundaryLocation::ZUpper, zUpperGhostCellBox3D(), layout, {.time = 0.0});
 
     {
         auto& Bz          = B[2];
@@ -186,8 +186,8 @@ TEST_F(VecFieldBC3D, AntiSymmetricAtZBoundaries)
 TEST_F(VecFieldBC3D, AntiSymmetricAtXBoundaries)
 {
     FieldBoundaryConditionAntiSymmetric<VecField3D, GridLayout3D> bc;
-    bc.apply(B, BoundaryLocation::XLower, xLowerGhostCellBox3D(), layout, 0.0);
-    bc.apply(B, BoundaryLocation::XUpper, xUpperGhostCellBox3D(), layout, 0.0);
+    bc.apply(B, BoundaryLocation::XLower, xLowerGhostCellBox3D(), layout, {.time = 0.0});
+    bc.apply(B, BoundaryLocation::XUpper, xUpperGhostCellBox3D(), layout, {.time = 0.0});
 
     {
         auto& Bx          = B[0];
@@ -228,8 +228,8 @@ TEST_F(VecFieldBC3D, AntiSymmetricAtXBoundaries)
 TEST_F(VecFieldBC3D, AntiSymmetricAtYBoundaries)
 {
     FieldBoundaryConditionAntiSymmetric<VecField3D, GridLayout3D> bc;
-    bc.apply(B, BoundaryLocation::YLower, yLowerGhostCellBox3D(), layout, 0.0);
-    bc.apply(B, BoundaryLocation::YUpper, yUpperGhostCellBox3D(), layout, 0.0);
+    bc.apply(B, BoundaryLocation::YLower, yLowerGhostCellBox3D(), layout, {.time = 0.0});
+    bc.apply(B, BoundaryLocation::YUpper, yUpperGhostCellBox3D(), layout, {.time = 0.0});
 
     {
         auto& By          = B[1];

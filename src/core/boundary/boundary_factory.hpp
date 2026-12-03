@@ -57,7 +57,8 @@ public:
      *                condition.
      * @param vectors Vector quantities for which it is necessary to register a field boundary
      *                condition.
-     * @param gamma Heat capacity ratio, used to compute the inflow total energy.
+     * @param gamma Heat capacity ratio, used to compute the inflow total energy, and the total
+     * energy ghosts of open and reflective boundaries from their pressure.
      *
      * @return A unique pointer to the created @c Boundary object.
      */
@@ -77,12 +78,12 @@ public:
         {
             case BoundaryType::None: register_none_conditions_(boundary, quantities); break;
             case BoundaryType::Reflective:
-                register_reflective_conditions_(boundary, quantities);
+                register_reflective_conditions_(boundary, quantities, gamma);
                 break;
             case BoundaryType::SuperMagnetofastInflow:
                 register_inflow_conditions_(boundary, dict, quantities, gamma);
                 break;
-            case BoundaryType::Open: register_open_conditions_(boundary, quantities); break;
+            case BoundaryType::Open: register_open_conditions_(boundary, quantities, gamma); break;
             default: throw std::runtime_error("Boundary type not implemented.");
         }
         return boundary;
@@ -110,7 +111,8 @@ private:
 
     /** @brief Register boundary conditions to make a reflective boundary */
     static void register_reflective_conditions_(boundary_ptr_type& boundary,
-                                                _model_menu_type const& quantities)
+                                                _model_menu_type const& quantities,
+                                                double const gamma)
     {
         if constexpr (!IsMHDQuantity<physical_quantity_type>)
             throw std::runtime_error(
@@ -119,8 +121,12 @@ private:
         {
             for (auto const quantity : quantities.scalars)
             {
-                boundary->template registerFieldCondition<FieldBoundaryConditionType::Neumann>(
-                    quantity);
+                if (quantity == physical_quantity_type::Scalar::Etot)
+                    register_total_energy_from_neumann_pressure_(boundary, quantity, gamma,
+                                                                 "Reflective");
+                else
+                    boundary->template registerFieldCondition<FieldBoundaryConditionType::Neumann>(
+                        quantity);
             }
             for (auto const quantity : quantities.vectors)
             {
@@ -149,9 +155,26 @@ private:
         }
     }
 
+    static void register_total_energy_from_neumann_pressure_(boundary_ptr_type& boundary,
+                                                             auto const quantity,
+                                                             double const gamma,
+                                                             std::string const& boundaryType)
+    {
+        if (!(gamma > 1.0))
+            throw std::runtime_error("BoundaryFactory: a heat capacity ratio > 1 is required for "
+                                     + boundaryType
+                                     + " boundaries, to fill the total energy from the pressure, "
+                                       "got "
+                                     + std::to_string(gamma) + ".");
+        boundary
+            ->template registerFieldCondition<FieldBoundaryConditionType::TotalEnergyFromPressure>(
+                quantity,
+                std::make_shared<FieldBoundaryConditionNeumann<field_type, GridLayoutT>>(), gamma);
+    }
+
     /** @brief Register boundary conditions to make an open boundary */
     static void register_open_conditions_(boundary_ptr_type& boundary,
-                                          _model_menu_type const& quantities)
+                                          _model_menu_type const& quantities, double const gamma)
     {
         if constexpr (!IsMHDQuantity<physical_quantity_type>)
             throw std::runtime_error("Open boundary type is only supported by the MHD model.");
@@ -162,10 +185,13 @@ private:
                 switch (quantity)
                 {
                     case (physical_quantity_type::Scalar::rho):
-                    case (physical_quantity_type::Scalar::Etot):
                         boundary
                             ->template registerFieldCondition<FieldBoundaryConditionType::Neumann>(
                                 quantity);
+                        break;
+                    case (physical_quantity_type::Scalar::Etot):
+                        register_total_energy_from_neumann_pressure_(boundary, quantity, gamma,
+                                                                     "Open");
                         break;
                     default:
                         boundary->template registerFieldCondition<FieldBoundaryConditionType::None>(

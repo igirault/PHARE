@@ -48,17 +48,20 @@ field; see {doc}`/numerics/domain_boundary_conditions` for how these conditions 
 
 ### Open
 
-Density, momentum and total energy use a zero-gradient (Neumann) condition, and the magnetic field
-in the ghost cells is extrapolated by the divergence-free transverse Neumann condition.
+Density and momentum use a zero-gradient (Neumann) condition, and the magnetic field in the ghost
+cells is extrapolated by the divergence-free transverse Neumann condition. The total energy is
+rebuilt from a zero-gradient pressure (see {ref}`numerics_bc_total_energy_from_pressure`).
 
 ### Reflective
 
 An impermeable, perfectly conducting wall:
 
-- density and total energy use a zero-gradient (Neumann) condition;
+- density uses a zero-gradient (Neumann) condition;
 - momentum is symmetric: zero normal component, zero-gradient tangential components;
 - the magnetic field in the ghost cells is extrapolated by the divergence-free transverse Neumann
-  condition.
+  condition;
+- the total energy is rebuilt from a zero-gradient pressure (see
+  {ref}`numerics_bc_total_energy_from_pressure`).
 
 Additionally, the tangential electric field is set to zero on the boundary. Hence the normal
 component of $\vb{B}$ verifies

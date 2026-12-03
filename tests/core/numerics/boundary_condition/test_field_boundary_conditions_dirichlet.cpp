@@ -11,7 +11,7 @@ TEST_F(FieldBC1D, DirichletSetsLowerGhostByLinearExtrapolation)
     double const value = 3.0;
     FieldBoundaryConditionDirichlet<Field1D, GridLayout1D> bc{value,
                                                               DirichletExtrapolation::Linear};
-    bc.apply(field, BoundaryLocation::XLower, lowerGhostCellBox(), layout, 0.0);
+    bc.apply(field, BoundaryLocation::XLower, lowerGhostCellBox(), layout, {.time = 0.0});
 
     double expected = 2.0 * value - interiorValue;
     for (std::uint32_t g = 0; g < ghostWidth; ++g)
@@ -23,7 +23,7 @@ TEST_F(FieldBC1D, DirichletSetsUpperGhostByLinearExtrapolation)
     double const value = 3.0;
     FieldBoundaryConditionDirichlet<Field1D, GridLayout1D> bc{value,
                                                               DirichletExtrapolation::Linear};
-    bc.apply(field, BoundaryLocation::XUpper, upperGhostCellBox(), layout, 0.0);
+    bc.apply(field, BoundaryLocation::XUpper, upperGhostCellBox(), layout, {.time = 0.0});
 
     double expected       = 2.0 * value - interiorValue;
     std::uint32_t allocSz = grid.shape()[0];
@@ -36,8 +36,8 @@ TEST_F(FieldBC1D, DirichletSetsGhostsToValueWithConstantExtrapolation)
     double const value = 3.0;
     FieldBoundaryConditionDirichlet<Field1D, GridLayout1D> bc{value,
                                                               DirichletExtrapolation::Constant};
-    bc.apply(field, BoundaryLocation::XLower, lowerGhostCellBox(), layout, 0.0);
-    bc.apply(field, BoundaryLocation::XUpper, upperGhostCellBox(), layout, 0.0);
+    bc.apply(field, BoundaryLocation::XLower, lowerGhostCellBox(), layout, {.time = 0.0});
+    bc.apply(field, BoundaryLocation::XUpper, upperGhostCellBox(), layout, {.time = 0.0});
 
     std::uint32_t allocSz = grid.shape()[0];
     for (std::uint32_t g = 0; g < ghostWidth; ++g)
@@ -53,8 +53,8 @@ TEST_F(FieldBC2D, DirichletAtYBoundariesWithConstantExtrapolation)
     double const value = 3.0;
     FieldBoundaryConditionDirichlet<Field2D, GridLayout2D> bc{value,
                                                               DirichletExtrapolation::Constant};
-    bc.apply(field, BoundaryLocation::YLower, yLowerGhostCellBox2D(), layout, 0.0);
-    bc.apply(field, BoundaryLocation::YUpper, yUpperGhostCellBox2D(), layout, 0.0);
+    bc.apply(field, BoundaryLocation::YLower, yLowerGhostCellBox2D(), layout, {.time = 0.0});
+    bc.apply(field, BoundaryLocation::YUpper, yUpperGhostCellBox2D(), layout, {.time = 0.0});
 
     std::uint32_t const allocY = grid.shape()[1];
     std::uint32_t sx           = layout.physicalStartIndex(qty, Direction::X);
@@ -74,8 +74,8 @@ TEST_F(FieldBC2D, DirichletAtXBoundaries)
     double const expected = 2.0 * value - interiorValue;
     FieldBoundaryConditionDirichlet<Field2D, GridLayout2D> bc{value,
                                                               DirichletExtrapolation::Linear};
-    bc.apply(field, BoundaryLocation::XLower, xLowerGhostCellBox2D(), layout, 0.0);
-    bc.apply(field, BoundaryLocation::XUpper, xUpperGhostCellBox2D(), layout, 0.0);
+    bc.apply(field, BoundaryLocation::XLower, xLowerGhostCellBox2D(), layout, {.time = 0.0});
+    bc.apply(field, BoundaryLocation::XUpper, xUpperGhostCellBox2D(), layout, {.time = 0.0});
 
     std::uint32_t const allocX = grid.shape()[0];
     std::uint32_t sy           = layout.physicalStartIndex(qty, Direction::Y);
@@ -94,8 +94,8 @@ TEST_F(FieldBC2D, DirichletAtYBoundaries)
     double const expected = 2.0 * value - interiorValue;
     FieldBoundaryConditionDirichlet<Field2D, GridLayout2D> bc{value,
                                                               DirichletExtrapolation::Linear};
-    bc.apply(field, BoundaryLocation::YLower, yLowerGhostCellBox2D(), layout, 0.0);
-    bc.apply(field, BoundaryLocation::YUpper, yUpperGhostCellBox2D(), layout, 0.0);
+    bc.apply(field, BoundaryLocation::YLower, yLowerGhostCellBox2D(), layout, {.time = 0.0});
+    bc.apply(field, BoundaryLocation::YUpper, yUpperGhostCellBox2D(), layout, {.time = 0.0});
 
     std::uint32_t const allocY = grid.shape()[1];
     std::uint32_t sx           = layout.physicalStartIndex(qty, Direction::X);
@@ -115,8 +115,8 @@ TEST_F(FieldBC3D, DirichletAtZBoundaries)
     double const expected = 2.0 * value - interiorValue;
     FieldBoundaryConditionDirichlet<Field3D, GridLayout3D> bc{value,
                                                               DirichletExtrapolation::Linear};
-    bc.apply(field, BoundaryLocation::ZLower, zLowerGhostCellBox3D(), layout, 0.0);
-    bc.apply(field, BoundaryLocation::ZUpper, zUpperGhostCellBox3D(), layout, 0.0);
+    bc.apply(field, BoundaryLocation::ZLower, zLowerGhostCellBox3D(), layout, {.time = 0.0});
+    bc.apply(field, BoundaryLocation::ZUpper, zUpperGhostCellBox3D(), layout, {.time = 0.0});
 
     std::uint32_t const allocZ = grid.shape()[2];
     std::uint32_t sx           = layout.physicalStartIndex(qty, Direction::X);

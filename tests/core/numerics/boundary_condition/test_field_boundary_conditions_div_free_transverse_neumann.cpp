@@ -65,7 +65,7 @@ struct DivFreeTransverseNeumannBC2D : testing::Test
     {
         auto B = Bvec.super();
         FieldBoundaryConditionDivergenceFreeTransverseNeumann<VecFieldMHD<2>, GridLayoutMHD2D> bc;
-        bc.apply(B, loc, ghostBox, layout, 0.0);
+        bc.apply(B, loc, ghostBox, layout, {.time = 0.0});
 
         checkTransverseMirrored(loc, ghostBox);
         checkGhostCellsDivergenceFree(loc, ghostBox);
@@ -118,7 +118,7 @@ struct DivFreeTransverseNeumannBC2DAnisotropic : testing::Test
     {
         auto B = Bvec.super();
         FieldBoundaryConditionDivergenceFreeTransverseNeumann<VecFieldMHD<2>, GridLayoutMHD2D> bc;
-        bc.apply(B, loc, ghostBox, layout, 0.0);
+        bc.apply(B, loc, ghostBox, layout, {.time = 0.0});
 
         auto& Bx        = Bvec[0];
         auto& By        = Bvec[1];
@@ -178,7 +178,7 @@ struct DivFreeTransverseNeumannBC3D : testing::Test
 
         auto B = Bvec.super();
         FieldBoundaryConditionDivergenceFreeTransverseNeumann<VecFieldMHD<3>, GridLayoutMHD3D> bc;
-        bc.apply(B, loc, ghostBox, layout, 0.0);
+        bc.apply(B, loc, ghostBox, layout, {.time = 0.0});
 
         for (std::size_t comp = 0; comp < 3; ++comp)
         {

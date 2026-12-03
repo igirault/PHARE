@@ -63,7 +63,7 @@ public:
 
     void apply(ScalarOrTensorFieldT& scalarOrTensorField, BoundaryLocation const boundaryLocation,
                Box<std::uint32_t, dimension> const& localGhostBox, GridLayoutT const& gridLayout,
-               [[maybe_unused]] double const time) override
+               [[maybe_unused]] Super::context_type const& ctx) override
     {
         Direction const direction = getDirection(boundaryLocation);
         Side const side           = getSide(boundaryLocation);

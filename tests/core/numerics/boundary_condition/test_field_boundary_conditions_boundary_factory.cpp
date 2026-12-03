@@ -7,7 +7,10 @@
 
 #include <array>
 #include <map>
+#include <stdexcept>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace PHARE::core;
@@ -94,7 +97,7 @@ TEST(BoundaryFactory, NoneLeavesEveryQuantityUntouched)
 TEST(BoundaryFactory, Reflective)
 {
     checkDispatch(BoundaryType::Reflective,
-                  {{{Scalar::rho, FBC::Neumann}, {Scalar::Etot, FBC::Neumann}},
+                  {{{Scalar::rho, FBC::Neumann}, {Scalar::Etot, FBC::TotalEnergyFromPressure}},
                    {{Vector::B, FBC::DivergenceFreeTransverseNeumann},
                     {Vector::E, FBC::AntiSymmetric},
                     {Vector::rhoV, FBC::Symmetric}}});
@@ -102,10 +105,29 @@ TEST(BoundaryFactory, Reflective)
 
 TEST(BoundaryFactory, Open)
 {
-    checkDispatch(BoundaryType::Open, {{{Scalar::rho, FBC::Neumann}, {Scalar::Etot, FBC::Neumann}},
-                                       {{Vector::B, FBC::DivergenceFreeTransverseNeumann},
-                                        {Vector::E, FBC::None},
-                                        {Vector::rhoV, FBC::Neumann}}});
+    checkDispatch(BoundaryType::Open,
+                  {{{Scalar::rho, FBC::Neumann}, {Scalar::Etot, FBC::TotalEnergyFromPressure}},
+                   {{Vector::B, FBC::DivergenceFreeTransverseNeumann},
+                    {Vector::E, FBC::None},
+                    {Vector::rhoV, FBC::Neumann}}});
+}
+
+TEST(BoundaryFactory, OpenAndReflectiveRequireHeatCapacityRatioNamingTheBoundary)
+{
+    for (auto const& [type, name] :
+         {std::pair{BoundaryType::Open, "Open"}, std::pair{BoundaryType::Reflective, "Reflective"}})
+    {
+        try
+        {
+            std::ignore = Factory::create(BoundaryLocation::XLower, dictFor(type), mhdScalars,
+                                          mhdVectors, 0.0);
+            ADD_FAILURE() << name << ": no exception for a heat capacity ratio of 0";
+        }
+        catch (std::runtime_error const& e)
+        {
+            EXPECT_NE(std::string{e.what()}.find(name), std::string::npos) << e.what();
+        }
+    }
 }
 
 TEST(BoundaryFactory, SuperMagnetofastInflow)
@@ -137,7 +159,7 @@ TEST(BoundaryFactory, SuperMagnetofastInflowImposesTotalEnergyFromInflowState)
     for (std::uint32_t i = 0; i < mhdGhostWidth; ++i)
         Etot(i) = -1.0;
 
-    bc->apply(Etot, BoundaryLocation::XLower, mhdLowerGhostCellBox(), layout, 0.0);
+    bc->apply(Etot, BoundaryLocation::XLower, mhdLowerGhostCellBox(), layout, {.time = 0.0});
 
     for (std::uint32_t i = 0; i < mhdGhostWidth; ++i)
         EXPECT_DOUBLE_EQ(Etot(i), expected);
@@ -165,7 +187,7 @@ TEST(BoundaryFactory, SuperMagnetofastInflowImposesMotionalElectricField)
             Ec(i) = (i < mhdGhostWidth) ? -1.0 : expected[c];
     }
 
-    bc->apply(E, BoundaryLocation::XLower, mhdLowerGhostCellBox(), layout, 0.0);
+    bc->apply(E, BoundaryLocation::XLower, mhdLowerGhostCellBox(), layout, {.time = 0.0});
 
     for (std::size_t c = 0; c < 3; ++c)
         for (std::uint32_t i = 0; i <= mhdGhostWidth; ++i)

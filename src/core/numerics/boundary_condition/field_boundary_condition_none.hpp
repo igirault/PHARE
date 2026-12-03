@@ -33,7 +33,7 @@ public:
     void apply(ScalarOrTensorFieldT& /*scalarOrTensorField*/,
                BoundaryLocation const /*boundaryLocation*/,
                Box<std::uint32_t, dimension> const& /*localGhostBox*/,
-               GridLayoutT const& /*gridLayout*/, [[maybe_unused]] double const /*time*/) override
+               GridLayoutT const& /*gridLayout*/, Super::context_type const& /*ctx*/) override
     {
     }
 }; // class FieldBoundaryConditionNone

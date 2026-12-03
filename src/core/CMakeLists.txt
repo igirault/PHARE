@@ -41,6 +41,7 @@ set( SOURCES_INC
      numerics/boundary_condition/field_boundary_condition_symmetric.hpp
      numerics/boundary_condition/field_boundary_condition_antisymmetric.hpp
      numerics/boundary_condition/field_boundary_condition_divergence_free_transverse_neumann.hpp
+     numerics/boundary_condition/field_boundary_condition_total_energy_from_pressure.hpp
      numerics/interpolator/interpolator.hpp
      numerics/pusher/boris.hpp
      numerics/pusher/pusher.hpp

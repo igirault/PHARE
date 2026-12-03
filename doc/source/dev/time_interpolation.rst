@@ -52,7 +52,7 @@ The two coarse values
 * **New** is the coarse model array itself, already advanced to the end of the
   coarse step when the fine level steps
   (:src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L789-L831`,
-  :src:`src/amr/messengers/mhd_messenger.hpp#L554-L590`).
+  :src:`src/amr/messengers/mhd_messenger.hpp#L563-L599`).
 
 .. claim C-ti-02
 

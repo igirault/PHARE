@@ -9,8 +9,8 @@ using namespace PHARE::core;
 TEST_F(FieldBC1D, NoneDoesNotModifyGhostCells)
 {
     FieldBoundaryConditionNone<Field1D, GridLayout1D> bc;
-    bc.apply(field, BoundaryLocation::XLower, lowerGhostCellBox(), layout, 0.0);
-    bc.apply(field, BoundaryLocation::XUpper, upperGhostCellBox(), layout, 0.0);
+    bc.apply(field, BoundaryLocation::XLower, lowerGhostCellBox(), layout, {.time = 0.0});
+    bc.apply(field, BoundaryLocation::XUpper, upperGhostCellBox(), layout, {.time = 0.0});
 
     for (std::uint32_t g = 0; g < ghostWidth; ++g)
     {
