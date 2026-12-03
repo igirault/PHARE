@@ -138,7 +138,7 @@ What is coarsened
 * **MHD**: the state is never coarsened: ``synchronize`` is empty. ``reflux``
   coarsens the time-summed fine fluxes and E, and the coarse level redoes its update
   (:src:`src/amr/messengers/mhd_messenger.hpp#L360-L367`,
-  :src:`src/amr/messengers/mhd_messenger.hpp#L603-L615`,
+  :src:`src/amr/messengers/mhd_messenger.hpp#L612-L624`,
   :src:`src/amr/solvers/solver_mhd.hpp#L345-L357`).
 
 

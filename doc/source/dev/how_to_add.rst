@@ -43,7 +43,7 @@ New boundary type:
    ``_type_to_class`` (built from the classes defined before it,
    :src:`pyphare/pyphare/pharein/boundary.py#L150-L156`).
 #. A ``case`` and a ``register_my_name_conditions_`` in ``BoundaryFactory::create``
-   (:src:`src/core/boundary/boundary_factory.hpp#L76-L87`), registering a condition for *every* quantity:
+   (:src:`src/core/boundary/boundary_factory.hpp#L77-L88`), registering a condition for *every* quantity:
    a missing one stops the run with ``Field boundary condition not found.``
 #. Test: a ``checkDispatch`` case in
    ``tests/core/numerics/boundary_condition/test_field_boundary_conditions_boundary_factory.cpp``.
@@ -51,7 +51,7 @@ New boundary type:
 New field condition (only if none fits): an entry in ``FieldBoundaryConditionType``, a
 ``field_boundary_condition_<kind>.hpp`` deriving ``IFieldBoundaryCondition``, a
 ``FieldBoundaryConditionSelector`` specialisation
-(:src:`src/core/numerics/boundary_condition/field_boundary_condition_resolver.hpp#L18-L75`), a test copied
+(:src:`src/core/numerics/boundary_condition/field_boundary_condition_resolver.hpp#L19-L83`), a test copied
 from ``test_field_boundary_conditions_<kind>.cpp``. Numerics: :doc:`/numerics/domain_boundary_conditions`.
 
 Add a diagnostic

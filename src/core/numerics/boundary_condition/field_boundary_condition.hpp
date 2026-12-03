@@ -4,6 +4,7 @@
 #include "core/boundary/boundary_defs.hpp"
 #include "core/data/field/field_traits.hpp"
 #include "core/data/tensorfield/tensorfield_traits.hpp"
+#include "core/data/vecfield/vecfield.hpp"
 #include "core/utilities/box/box.hpp"
 
 #include <tuple>
@@ -22,7 +23,17 @@ enum class FieldBoundaryConditionType : int {
     Symmetric,
     Neumann,
     DivergenceFreeTransverseNeumann,
-    DivergenceFreeTransverseDirichlet
+    DivergenceFreeTransverseDirichlet,
+    TotalEnergyFromPressure
+};
+
+template<typename FieldT, typename PhysicalQuantityT>
+struct FieldBoundaryConditionContext
+{
+    double time;
+    FieldT const* rho                               = nullptr;
+    VecField<FieldT, PhysicalQuantityT> const* rhoV = nullptr;
+    VecField<FieldT, PhysicalQuantityT> const* B    = nullptr;
 };
 
 /**
@@ -51,6 +62,7 @@ public:
     using tensor_quantity_type
         = PhysicalQuantityTypeSelector<ScalarOrTensorFieldT, is_scalar>::type;
     using field_type = FieldTypeSelector<ScalarOrTensorFieldT, is_scalar>::type;
+    using context_type = FieldBoundaryConditionContext<field_type, physical_quantity_type>;
 
     /** @brief Return the type of the boundary condition. */
     virtual FieldBoundaryConditionType getType() const = 0;
@@ -67,12 +79,13 @@ public:
      * @param boundaryLocation The location of the physical boundary.
      * @param localGhostBox The box containing the ghost cells/nodes to fill.
      * @param gridLayout The grid layout.
-     * @param time The simulation time at which ghosts are filled.
+     * @param ctx The simulation time at which ghosts are filled, and the sibling fields of the
+     * same state for conditions that read them.
      */
     virtual void apply(ScalarOrTensorFieldT& scalarOrTensorField,
                        BoundaryLocation const boundaryLocation,
                        Box<std::uint32_t, dimension> const& localGhostBox,
-                       GridLayoutT const& gridLayout, double const time)
+                       GridLayoutT const& gridLayout, context_type const& ctx)
         = 0;
 
 protected:

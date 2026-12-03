@@ -78,7 +78,7 @@ public:
 
     void apply(VecFieldT& vecField, BoundaryLocation const boundaryLocation,
                Box<std::uint32_t, dimension> const& localGhostBox, GridLayoutT const& gridLayout,
-               double const time) override
+               Super::context_type const& ctx) override
     {
         Direction const direction = getDirection(boundaryLocation);
         Side const side           = getSide(boundaryLocation);
@@ -94,7 +94,7 @@ public:
             {
                 field_type& tField = std::get<iTransverse>(fields);
                 scalar_dirichlet_conditions_[iTransverse].apply(tField, boundaryLocation,
-                                                                localGhostBox, gridLayout, time);
+                                                                localGhostBox, gridLayout, ctx);
             }
         });
 

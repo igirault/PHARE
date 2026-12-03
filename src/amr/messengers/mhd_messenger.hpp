@@ -546,6 +546,15 @@ namespace amr
                 or info->ghostTotalEnergy.size() != nStates)
                 throw std::runtime_error("MHDMessenger: ghost state lists differ in size");
 
+            auto const idOf = [&](std::string const& key) {
+                auto&& [id] = resourcesManager_->getIDsList(key);
+                return id;
+            };
+            for (std::size_t i = 0; i < nStates; ++i)
+                totalEnergyPatchStrats[i]->registerSiblingIDs(idOf(info->ghostDensity[i]),
+                                                              idOf(info->ghostMomentum[i]),
+                                                              idOf(info->ghostMagnetic[i]));
+
             for (std::size_t i = 0; i < nStates; ++i)
             {
                 stateGhostsRefiners_.addRefiner(

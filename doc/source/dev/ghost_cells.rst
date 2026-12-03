@@ -53,7 +53,7 @@ Look at patch A's ghost layer: blue where patch B is, orange outside level 1.
   interpolated in time (:ref:`dev-one-time-step-coarse-first`).
 * **Domain edges:** periodic → copied from the other side; otherwise boundary
   conditions (``setPhysicalBoundaryConditions``,
-  :src:`src/amr/data/field/refine/field_refine_patch_strategy.hpp#L101`;
+  :src:`src/amr/data/field/refine/field_refine_patch_strategy.hpp#L113`;
   :doc:`/numerics/domain_boundary_conditions`).
 
 

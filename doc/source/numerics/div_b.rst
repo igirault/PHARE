@@ -295,7 +295,7 @@ this order: the coarse B is first interpolated in time, between its values at th
 and at the end of the coarse step, then the result is refined with the two-stage
 operator (SAMRAI does the time interpolation on the coarse data before the refinement:
 :src:`src/amr/messengers/hybrid_hybrid_messenger_strategy.hpp#L822-L830`,
-:src:`src/amr/messengers/mhd_messenger.hpp#L553-L590`). A time mix of two fields with
+:src:`src/amr/messengers/mhd_messenger.hpp#L562-L599`). A time mix of two fields with
 the same divergence has that divergence, so the refined ghost cells get the divergence of
 their coarse parent, with one exception: the ghost cells that touch the fine interior.
 There, the face on the border itself belongs to the fine level and is advanced, not

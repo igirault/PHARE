@@ -207,3 +207,29 @@ transverse Neumann condition. The normal component is then obtained by discretiz
 Eq. {eq}`eq:numerics_bc_divergence_free_normal_b` cell by cell from the boundary outwards: each
 ghost value of $B_n$ is computed from the one just set closer to the domain, so that the discrete
 divergence of $\vb{B}$ vanishes in every ghost cell. The value of $B_n$ on $\Gamma$ is left unchanged.
+
+(numerics_bc_total_energy_from_pressure)=
+
+### Total energy from pressure
+
+Copying the total energy into the ghost cells with a Neumann condition is not consistent with the
+divergence-free magnetic ghosts: $B_n$ is integrated outwards rather than mirrored, so the ghost
+magnetic energy differs from that of the mirror cell and the pressure deduced from the ghost state,
+
+$$
+P = (\gamma - 1)\left(E - \frac{1}{2}\rho v^2 - \frac{1}{2}B^2\right),
+$$
+
+drifts away from the interior one, and can become negative, the more so in the corners of the
+domain. The total energy is therefore filled from a boundary condition on the pressure instead:
+
+1. the pressure is computed from the conservative variables in the interior cells mirroring the
+   ghost cells;
+2. a boundary condition on the pressure fills its ghost cells (zero-gradient Neumann for the open
+   and reflective boundaries);
+3. the total energy of each ghost cell is computed from this pressure and from the ghost density,
+   momentum and magnetic field, which are filled beforehand by their own conditions.
+
+The magnetic field is interpolated to the cell centres as in the conversion from conservative to
+primitive variables, so that this conversion recovers in the ghost cells the pressure given by the
+pressure condition.

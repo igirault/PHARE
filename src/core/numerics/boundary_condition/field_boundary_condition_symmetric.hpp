@@ -46,7 +46,7 @@ public:
 
     void apply(ScalarOrTensorFieldT& scalarOrTensorField, BoundaryLocation const boundaryLocation,
                Box<std::uint32_t, dimension> const& localGhostBox, GridLayoutT const& gridLayout,
-               double const time) override
+               Super::context_type const& ctx) override
     {
         Direction const direction = getDirection(boundaryLocation);
 
@@ -57,16 +57,16 @@ public:
             if constexpr (is_scalar)
             {
                 scalar_neumann_condition_.apply(field, boundaryLocation, localGhostBox, gridLayout,
-                                                time);
+                                                ctx);
             }
             else
             {
                 if (static_cast<std::size_t>(i) != static_cast<std::size_t>(direction))
                     scalar_neumann_condition_.apply(field, boundaryLocation, localGhostBox,
-                                                    gridLayout, time);
+                                                    gridLayout, ctx);
                 else
                     scalar_dirichlet_condition_.apply(field, boundaryLocation, localGhostBox,
-                                                      gridLayout, time);
+                                                      gridLayout, ctx);
             }
         });
     }

@@ -2,6 +2,7 @@
 #define PHARE_AMR_FIELD_REFINE_PATCH_STRATEGY_HPP
 
 #include "amr/data/field/field_data_traits.hpp"
+#include "amr/data/tensorfield/tensor_field_data.hpp"
 #include "amr/data/tensorfield/tensor_field_data_traits.hpp"
 
 #include "core/boundary/boundary_defs.hpp"
@@ -15,8 +16,10 @@
 #include "SAMRAI/tbox/Dimension.h"
 #include "SAMRAI/xfer/RefinePatchStrategy.h"
 
+#include <array>
 #include <cassert>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <vector>
 
@@ -63,6 +66,9 @@ public:
     using boundary_type = BoundaryManagerT::boundary_type;
     using boundary_condition_type
         = core::IFieldBoundaryCondition<scalar_or_tensor_field_type, gridlayout_type>;
+    using context_type = boundary_condition_type::context_type;
+    using sibling_vecfield_data_type
+        = TensorFieldData<1, gridlayout_type, grid_type, physical_quantity_type>;
 
     /**
      * @brief Constructor.
@@ -87,6 +93,12 @@ public:
      * @param field_id Integer ID from the SAMRAI variable database.
      */
     void registerIDs(int const field_id) { data_id_ = field_id; }
+
+    void registerSiblingIDs(int const rho_id, int const rhoV_id, int const B_id)
+        requires is_scalar
+    {
+        siblingIDs_ = std::array<int, 3>{rho_id, rhoV_id, B_id};
+    }
 
     /**
      * @brief Apply physical boundary conditions via SAMRAI callback.
@@ -120,6 +132,22 @@ public:
                 return ScalarOrTensorFieldDataT::getTensorField(patch, data_id_);
             };
         }();
+
+        context_type context{.time = fill_time};
+        std::optional<vectorfield_type> rhoV;
+        std::optional<vectorfield_type> B;
+        if constexpr (is_scalar)
+        {
+            if (siblingIDs_)
+            {
+                auto const [rho_id, rhoV_id, B_id] = *siblingIDs_;
+                context.rho = &ScalarOrTensorFieldDataT::getField(patch, rho_id);
+                rhoV.emplace(sibling_vecfield_data_type::getTensorField(patch, rhoV_id));
+                B.emplace(sibling_vecfield_data_type::getTensorField(patch, B_id));
+                context.rhoV = &*rhoV;
+                context.B    = &*B;
+            }
+        }
 
         // must be retrieved to pass as argument to patchGeom->getBoundaryFillBox later
         SAMRAI::hier::Box const& patch_box = patch.getBox();
@@ -167,7 +195,7 @@ public:
                 // to the 1-codimensional master boundary; this essentially defines which Cartesian
                 // direction is considered to be the normal one.
                 bc->apply(scalarOrTensorField, masterBoundaryLocation, localBox, gridLayout,
-                          fill_time);
+                          context);
             }
         });
     }
@@ -197,6 +225,7 @@ public:
 protected:
     BoundaryManagerT& boundaryManager_; //!< a reference to the boundary manager
     int data_id_; //!< the id of the resource to which this refine patch strategy is attached
+    std::optional<std::array<int, 3>> siblingIDs_;
 };
 
 } // namespace PHARE::amr

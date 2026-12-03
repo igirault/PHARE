@@ -191,7 +191,7 @@ through :math:`x = 2` is the mass the fine cells received.
    copy, 2D mean of 2 fine faces, 3D mean of 4), and the summed E onto the
    coarse E; then the patch ghosts of the fluxes are refilled
    (:src:`src/amr/messengers/mhd_messenger.hpp#L362-L367`,
-   :src:`src/amr/messengers/mhd_messenger.hpp#L601-L615`,
+   :src:`src/amr/messengers/mhd_messenger.hpp#L610-L624`,
    :src:`src/amr/data/field/coarsening/mhd_flux_coarsener.hpp#L46-L149`).
 
 .. claim C-rx-05 C-rf-03
