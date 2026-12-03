@@ -61,8 +61,16 @@ set(PHARE_PCH_TEST_CORE_HEADERS ${PHARE_PCH_STD} ${PHARE_PCH_GTEST})
 set(PHARE_PCH_TEST_AMR_HEADERS
   ${PHARE_PCH_STD} ${PHARE_PCH_SAMRAI} ${PHARE_PCH_HIGHFIVE} ${PHARE_PCH_GTEST})
 
+# A network file system can report another mtime for a header that did not
+# change: clang then rejects the PCH unless it may compare the content.
+set(PHARE_PCH_OPTIONS)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|IntelLLVM")
+  set(PHARE_PCH_OPTIONS -fpch-validate-input-files-content)
+endif()
+
 function(phare_reuse_pch target from)
   if(withPCH AND TARGET ${from})
+    target_compile_options(${target} PRIVATE ${PHARE_PCH_OPTIONS})
     target_precompile_headers(${target} REUSE_FROM ${from})
   endif()
 endfunction(phare_reuse_pch)
@@ -123,6 +131,7 @@ function(phare_add_pch_target name)
   add_library(${name} OBJECT ${src})
   target_link_libraries(${name} PRIVATE ${ARG_LIBS})
   target_compile_options(${name} PRIVATE
-    ${PHARE_WERROR_FLAGS} -DPHARE_HAS_HIGHFIVE=${PHARE_HAS_HIGHFIVE} ${ARG_OPTIONS})
+    ${PHARE_WERROR_FLAGS} -DPHARE_HAS_HIGHFIVE=${PHARE_HAS_HIGHFIVE} ${ARG_OPTIONS}
+    ${PHARE_PCH_OPTIONS})
   target_precompile_headers(${name} PRIVATE ${ARG_HEADERS})
 endfunction(phare_add_pch_target)
