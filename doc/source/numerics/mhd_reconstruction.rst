@@ -220,7 +220,9 @@ number: 2 for ``Constant`` and 4 for all the other four reconstructions
 current computed from B (Ampère's law; the code's own words are in
 :src:`src/core/numerics/godunov_fluxes/godunov_fluxes.hpp#L85-L86`). Ghost cells are exchanged
 between patches and refined levels (:doc:`/numerics/amr`): the four wide-stencil methods exchange
-the same number of layers; they differ in the arithmetic done per face.
+the same number of layers; they differ in the arithmetic done per face. The number of ghost
+layers is fixed when PHARE is compiled (one module per width, :doc:`mhd_finite_volume`); the
+reconstruction is chosen at run time among those of the module's width.
 
 Order of each reconstruction, on a small linear wave
 -----------------------------------------------------
