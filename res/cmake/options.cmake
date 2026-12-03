@@ -58,6 +58,10 @@ option(withCcache "build with ccache if found and devMode=ON" ON)
 option(unityModules "Compile each cpp_<id> module as one translation unit: less CPU for a full build, but any edit recompiles the whole module" OFF)
 
 
+# -DwithPCH=ON
+option(withPCH "Precompile third-party headers for the cpp_<id> modules and the C++ tests" OFF)
+
+
 # -DwithIPO=OFF
 option(withIPO "Use IPO/LTO if system supported" OFF)
 # IPO can cause linking to fail so default off
@@ -123,6 +127,7 @@ function(print_phare_options)
   message("force the test to be serial under MPI mode  : " ${forceSerialTest})
   message("Enable IPO/LTO if system supported          : " ${withIPO})
   message("One translation unit per cpp_<id> module    : " ${unityModules})
+  message("Precompile third-party headers              : " ${withPCH})
   message("build with ubsan support                    : " ${ubsan})
   message("build with asan support                     : " ${asan})
   message("build with ccache (if found) in devMode     : " ${withCcache})

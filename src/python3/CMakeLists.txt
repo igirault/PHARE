@@ -27,6 +27,13 @@ set(PHARE_COUPLED_UNITS
     cpp_mhd_hybrid_messenger.cpp
 )
 
+if(withPCH)
+  phare_add_pch_target(phare_pch_module
+    HEADERS ${PHARE_PCH_MODULE_HEADERS}
+    LIBS phare_simulator pybind11::module)
+  set_target_properties(phare_pch_module PROPERTIES CXX_VISIBILITY_PRESET hidden)
+endif()
+
 while(THIS_FILE)
     list(POP_FRONT THIS_FILE LINE)
 
@@ -94,6 +101,7 @@ while(THIS_FILE)
         set_target_properties(${MOD_STR} PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 0)
     endif()
     target_link_libraries(${MOD_STR} PUBLIC phare_simulator)
+    phare_reuse_pch(${MOD_STR} phare_pch_module)
     target_compile_options(${MOD_STR} PRIVATE
         ${PHARE_WERROR_FLAGS}
         -DPHARE_HAS_HIGHFIVE=${PHARE_HAS_HIGHFIVE}
@@ -113,6 +121,7 @@ endwhile()
 pybind11_add_module(cpp_etc cpp_etc.cpp)
 target_compile_options(cpp_etc PRIVATE ${PHARE_WERROR_FLAGS} -DPHARE_HAS_HIGHFIVE=${PHARE_HAS_HIGHFIVE})
 target_link_libraries(cpp_etc PUBLIC phare_amr phare_diagnostic)
+phare_reuse_pch(cpp_etc phare_pch_module)
 set_target_properties(cpp_etc
     PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/pybindlibs"

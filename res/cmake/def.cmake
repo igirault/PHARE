@@ -205,6 +205,7 @@ if (test AND ${PHARE_EXEC_LEVEL_MIN} GREATER 0) # 0 = no tests
   # binary silently builds with default (non-Werror, missing -DPHARE_HAS_HIGHFIVE) flags.
   function(add_phare_test_build_flags_ binary)
     target_compile_options(${binary} PRIVATE ${PHARE_WERROR_FLAGS} -DPHARE_HAS_HIGHFIVE=${PHARE_HAS_HIGHFIVE})
+    phare_defer_test_pch(${binary})
   endfunction(add_phare_test_build_flags_)
 
   # ctest-registration decoration only - assumes add_test() was already called
