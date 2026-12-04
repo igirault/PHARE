@@ -16,8 +16,7 @@ using namespace PHARE::core;
 template<typename T>
 bool keeps_free_buffers()
 {
-    return std::ranges::any_of(detail::scratch_pool<T>,
-                               [](auto const& buffer) { return !buffer.held && buffer.data; });
+    return !detail::free_scratch<T>.empty();
 }
 
 
@@ -97,14 +96,16 @@ TEST(Scratch, eachTypeHasItsOwnPool)
 }
 
 
-TEST(Scratch, takesAFreeBufferBigEnoughBeforeGrowingASmallerOne)
+TEST(Scratch, takesAFreeBufferBigEnoughBeforeMakingANewOne)
 {
     clean_scratch<double>();
 
     double* large = nullptr;
     {
-        Scratch<double> small{10};
+        // big is given back first and small last, so small comes first in the free list: taking
+        // the first free buffer would pick small
         Scratch<double> big{1000};
+        Scratch<double> small{10};
         large = big.data();
     }
 
@@ -115,7 +116,7 @@ TEST(Scratch, takesAFreeBufferBigEnoughBeforeGrowingASmallerOne)
 }
 
 
-TEST(Scratch, growsWhenTheFreeBufferIsTooSmall)
+TEST(Scratch, dropsAFreeBufferTooSmallAndMakesANewOne)
 {
     clean_scratch<double>();
     {
@@ -123,6 +124,7 @@ TEST(Scratch, growsWhenTheFreeBufferIsTooSmall)
     }
     Scratch<double> large{1000};
 
+    EXPECT_FALSE(keeps_free_buffers<double>());
     EXPECT_EQ(large.size(), 1000u);
     std::ranges::fill(large.span(), 3.);
     EXPECT_EQ(large.data()[999], 3.);
@@ -220,7 +222,7 @@ TEST(Scratch, eachThreadHasItsOwnPool)
     bool otherPoolStartsEmpty = false;
     double* otherData         = nullptr;
     std::thread{[&] {
-        otherPoolStartsEmpty = detail::scratch_pool<double>.empty();
+        otherPoolStartsEmpty = detail::free_scratch<double>.empty();
         Scratch<double> other{30};
         otherData = other.data();
     }}.join();
