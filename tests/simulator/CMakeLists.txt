@@ -41,6 +41,12 @@ if(HighFive)
   phare_python3_exec(9       diagnostics test_diagnostics.py  ${CMAKE_CURRENT_BINARY_DIR}) # serial or n = 2
   phare_python3_exec(9       restarts    test_restarts.py     ${CMAKE_CURRENT_BINARY_DIR}) # serial or n = 2
   phare_python3_exec(9       restart_time test_restart_time.py ${CMAKE_CURRENT_BINARY_DIR}) # serial or n = 2
+  phare_mpi_python3_exec(9 4 init_from_restart_write test_init_from_restart.py ${CMAKE_CURRENT_BINARY_DIR} write)
+  phare_mpi_python3_exec(9 3 init_from_restart_reinit test_init_from_restart.py ${CMAKE_CURRENT_BINARY_DIR} reinit)
+  if(TEST py3_init_from_restart_write_mpi_n_4 AND TEST py3_init_from_restart_reinit_mpi_n_3)
+    set_tests_properties(py3_init_from_restart_write_mpi_n_4 PROPERTIES FIXTURES_SETUP init_from_restart)
+    set_tests_properties(py3_init_from_restart_reinit_mpi_n_3 PROPERTIES FIXTURES_REQUIRED init_from_restart)
+  endif()
   if (useExceptionsInsteadOfMPIAbort)
     phare_python3_exec(9     advance_past_final_time test_advance_past_final_time.py ${CMAKE_CURRENT_BINARY_DIR})
     phare_python3_exec(9     start_time_mismatch test_start_time_mismatch.py ${CMAKE_CURRENT_BINARY_DIR})

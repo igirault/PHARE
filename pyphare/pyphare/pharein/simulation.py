@@ -510,6 +510,27 @@ def check_restart_options(**kwargs):
     return restart_options
 
 
+def check_init_options(**kwargs):
+    init_options = kwargs.get("init_options")
+    if init_options is None:
+        return None
+
+    invalid_keys = set(init_options) - {"dir", "restart_time", "mpi_size"}
+    if invalid_keys:
+        raise ValueError(f"Error: invalid init_options keys {sorted(invalid_keys)}")
+    for key in ("dir", "restart_time"):
+        if key not in init_options:
+            raise ValueError(f"Error: init_options requires '{key}'")
+
+    restart_options = kwargs.get("restart_options") or {}
+    if "restart_time" in restart_options:
+        raise ValueError(
+            "Error: init_options cannot be combined with restart_options restart_time"
+        )
+
+    return dict(init_options)
+
+
 def validate_restart_options(sim):
     from pyphare.pharein import restarts
 
@@ -714,6 +735,7 @@ def checker(func):
             "hyper_mode",
             "strict",
             "restart_options",
+            "init_options",
             "tag_buffer",
             "description",
             "dry_run",
@@ -751,6 +773,7 @@ def checker(func):
         kwargs["clustering"] = check_clustering(**kwargs)
 
         kwargs["restart_options"] = check_restart_options(**kwargs)
+        kwargs["init_options"] = check_init_options(**kwargs)
 
         time_stepper = timestepper.resolve_time_stepper(**kwargs)
         kwargs.pop("time_step", None)

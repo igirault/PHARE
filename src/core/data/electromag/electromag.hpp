@@ -34,7 +34,7 @@ namespace core
             , B{dict["name"].template to<std::string>() + "_"
                     + dict["magnetic"]["name"].template to<std::string>(),
                 HybridQuantity::Vector::B}
-            , Binit_{dict["magnetic"]["initializer"]}
+            , Binit_{makeBinit_(dict["magnetic"]["initializer"])}
         {
         }
 
@@ -79,6 +79,13 @@ namespace core
 
     private:
         VecFieldInitializer<dimension> Binit_;
+
+        static VecFieldInitializer<dimension> makeBinit_(initializer::PHAREDict const& dict)
+        {
+            if (dict.contains("x_component"))
+                return VecFieldInitializer<dimension>{dict};
+            return {};
+        }
     };
 } // namespace core
 } // namespace PHARE
