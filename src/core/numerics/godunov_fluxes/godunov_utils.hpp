@@ -10,12 +10,25 @@
 #include "core/utilities/algorithm.hpp"
 #include "core/utilities/index/index.hpp"
 
+#include "initializer/data_provider.hpp"
+
 #include <array>
 #include <cassert>
 #include <cstddef>
 
 namespace PHARE::core
 {
+struct GodunovInfo
+{
+    double const gamma;
+
+    GodunovInfo static FROM(initializer::PHAREDict const& dict)
+    {
+        return {dict["heat_capacity_ratio"].template to<double>()};
+    }
+};
+
+
 template<typename Float = double>
 struct PerIndexVector
 {

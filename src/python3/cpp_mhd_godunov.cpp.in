@@ -1,0 +1,13 @@
+#include "python3/cpp_simulator_options.hpp"
+
+#include "phare_mhd_model.hpp"
+@PHARE_KERNEL_INCLUDES@
+#include "amr/solvers/time_integrator/mhd_godunov_kernel_impl.hpp"
+
+namespace PHARE::solver
+{
+using Model_t = MHDModelOf<core::PHARE_MHD_Types<pydata::resolve_simulator_options()>>;
+
+template struct GodunovKernel<Model_t, MHDOpts::ReconstructionScheme::@PHARE_KERNEL_SCHEME@,
+                              MHDOpts::RiemannSolverType::@PHARE_KERNEL_RIEMANN@>;
+} // namespace PHARE::solver

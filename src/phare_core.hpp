@@ -14,6 +14,8 @@
 #include "core/data/ions/ion_population/ion_population.hpp"
 #include "core/data/ions/particle_initializers/maxwellian_particle_initializer.hpp"
 
+#include "phare_core_mhd.hpp"
+
 #include "dict.hpp"
 
 #include <string>
@@ -57,17 +59,7 @@ struct PHARE_Types
             = ParticleInitializerFactory<ParticleArray_t, GridLayout_t>;
     };
 
-    struct MHD
-    {
-        auto static constexpr field_options = MHDFieldOptions<opts>{};
-        auto static constexpr mhd_options   = MHDOptions<field_options>{};
-        using Grid_t                        = Grid<Array_t, MHDQuantity::Scalar>;
-        using Field_t                       = Field<dimension, MHDQuantity::Scalar>;
-        using VecField_t                    = VecField<Field_t, MHDQuantity>;
-        using SymTensorField_t              = SymTensorField<Field_t, MHDQuantity>;
-        using Electromag_t                  = Electromag<VecField_t>;
-        using GridLayout_t                  = GridLayout<mhd_options>;
-    };
+    using MHD = PHARE_MHD_Types<opts>;
 };
 
 struct PHARE_Sim_Types

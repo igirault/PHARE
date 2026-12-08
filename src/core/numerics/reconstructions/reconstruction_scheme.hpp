@@ -5,14 +5,7 @@
 #include "core/utilities/ghost_width_calculator.hpp"
 #include "core/utilities/meta/constexprifier.hpp"
 
-#include "core/numerics/reconstructions/constant.hpp"
-#include "core/numerics/reconstructions/linear.hpp"
-#include "core/numerics/reconstructions/mp5.hpp"
 #include "core/numerics/reconstructions/reconstruction_nghosts.hpp"
-#include "core/numerics/reconstructions/weno3.hpp"
-#include "core/numerics/reconstructions/wenoz.hpp"
-#include "core/numerics/slope_limiters/min_mod.hpp"
-#include "core/numerics/slope_limiters/van_leer.hpp"
 
 #include <array>
 #include <cstddef>
@@ -25,52 +18,6 @@
 
 namespace PHARE::core
 {
-
-template<MHDOpts::ReconstructionScheme S>
-struct ReconstructionOf;
-
-template<>
-struct ReconstructionOf<MHDOpts::ReconstructionScheme::Constant>
-{
-    template<typename Layout>
-    using type = ConstantReconstruction<Layout, void>;
-};
-
-template<>
-struct ReconstructionOf<MHDOpts::ReconstructionScheme::LinearVanLeer>
-{
-    template<typename Layout>
-    using type = LinearReconstruction<Layout, VanLeerLimiter>;
-};
-
-template<>
-struct ReconstructionOf<MHDOpts::ReconstructionScheme::LinearMinMod>
-{
-    template<typename Layout>
-    using type = LinearReconstruction<Layout, MinModLimiter>;
-};
-
-template<>
-struct ReconstructionOf<MHDOpts::ReconstructionScheme::WENO3>
-{
-    template<typename Layout>
-    using type = WENO3Reconstruction<Layout, void>;
-};
-
-template<>
-struct ReconstructionOf<MHDOpts::ReconstructionScheme::WENOZ>
-{
-    template<typename Layout>
-    using type = WENOZReconstruction<Layout, void>;
-};
-
-template<>
-struct ReconstructionOf<MHDOpts::ReconstructionScheme::MP5>
-{
-    template<typename Layout>
-    using type = MP5Reconstruction<Layout, void>;
-};
-
 
 inline constexpr std::size_t nbrReconstructionSchemes
     = static_cast<std::size_t>(MHDOpts::ReconstructionScheme::count);

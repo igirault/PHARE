@@ -1,6 +1,7 @@
 #include "phare_core.hpp"
 #include "simulator/simulator_def.hpp"
 #include "core/utilities/meta/constexprifier.hpp"
+#include "core/numerics/reconstructions/reconstructions_all.hpp"
 #include "core/numerics/reconstructions/reconstruction_scheme.hpp"
 
 #include <gtest/gtest.h>

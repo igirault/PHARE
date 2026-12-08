@@ -120,15 +120,19 @@ The tricks
 
 Compile-time kernels, run-time scheme and integrator
    **Problem.** Reconstruction, limiter and Riemann solver sit in the per-face loop.
-   **Fix.** Template parameters of the flux kernel (``GodunovStrategies``,
-   :src:`src/amr/solvers/mhd_resolver.hpp#L41-L51`). Reconstruction and limiter form
+   **Fix.** Template parameters of the flux and constrained-transport kernels
+   (``GodunovKernel``, ``UpwindCTKernel``,
+   :src:`src/amr/solvers/time_integrator/mhd_kernels.hpp`). Reconstruction and limiter form
    one ``ReconstructionScheme``
    (:src:`src/core/numerics/reconstructions/reconstruction_scheme.hpp`). The MHD ghost width
    (2 or 4) is the only MHD part of the module identity: Python loads the module of the
    width the reconstruction needs (:src:`pyphare/pyphare/cpp/__init__.py#L8-L27`), and
    that module holds the kernels of every reconstruction of its width with each of the three
    Riemann solvers. ``ComputeFluxes`` picks one once per flux computation of a level with
-   ``Constexprifier``, outside the loops, and the constrained transport likewise.
+   ``Constexprifier``, outside the loops, and the constrained transport likewise. Each
+   kernel is explicitly instantiated in its own unit, generated from
+   :src:`src/python3/cpp_mhd_godunov.cpp.in` and :src:`src/python3/cpp_mhd_ct.cpp.in`, so
+   an edit to one reconstruction or Riemann solver recompiles only the units that use it.
    Integrator, η, ν and Hall stay run-time: the Hall, resistive and hyper-resistive fields
    are computed outside the per-face loop, on the edges, by ``NonIdealElectricField``, which
    runs one loop per active term and tests the flags outside the loops. :pr:`1233` (runtime

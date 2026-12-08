@@ -6,14 +6,13 @@
 #include "core/data/grid/gridlayoutdefs.hpp"
 #include "core/data/vecfield/vecfield_component.hpp"
 #include "core/numerics/ohm/ohm.hpp"
+#include "core/numerics/constrained_transport/upwind_constrained_transport_utils.hpp"
 #include "core/utilities/index/index.hpp"
 
 #include <cmath>
 
 namespace PHARE::core
 {
-using UpwindConstrainedTransportInfo = OhmInfo;
-
 template<typename GridLayout, template<typename> typename Reconstruction>
 class UpwindConstrainedTransport : UpwindConstrainedTransportInfo
 {
