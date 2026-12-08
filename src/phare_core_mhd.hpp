@@ -15,14 +15,10 @@ namespace PHARE::core
 template<auto opts>
 struct PHARE_MHD_Types
 {
-    auto static constexpr dimension = opts.dimension;
-
-    using Array_t = NdArrayVector<dimension>;
-
     auto static constexpr field_options = MHDFieldOptions<opts>{};
     auto static constexpr mhd_options   = MHDOptions<field_options>{};
-    using Grid_t                        = Grid<Array_t, MHDQuantity::Scalar>;
-    using Field_t                       = Field<dimension, MHDQuantity::Scalar>;
+    using Grid_t                        = Grid<NdArrayVector<opts.dimension>, MHDQuantity::Scalar>;
+    using Field_t                       = Field<opts.dimension, MHDQuantity::Scalar>;
     using VecField_t                    = VecField<Field_t, MHDQuantity>;
     using SymTensorField_t              = SymTensorField<Field_t, MHDQuantity>;
     using Electromag_t                  = Electromag<VecField_t>;
