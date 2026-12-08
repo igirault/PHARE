@@ -12,7 +12,7 @@ namespace PHARE::solver
 {
 
 template<typename GridLayout>
-struct GodunovStrategies
+struct MHDSchemeSelection
 {
     static constexpr std::size_t ghosts = GridLayout::options.field_ghost_width;
 
@@ -25,7 +25,7 @@ struct MHDResolver
 {
     using GridLayout = MHDModel::gridlayout_type;
 
-    using FVMethodStrategies = GodunovStrategies<GridLayout>;
+    using FVMethodStrategies = MHDSchemeSelection<GridLayout>;
 
     using MHDTimeStepper_t = solver::TimeIntegrator<FVMethodStrategies, MHDModel>;
 };

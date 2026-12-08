@@ -10,40 +10,6 @@
 
 namespace PHARE::solver
 {
-template<typename GridLayout, typename Model, template<typename> typename Reconstruction>
-class ConstrainedTransportTransformer
-{
-    using level_t   = Model::amr_types::level_t;
-    using core_type = core::UpwindConstrainedTransport<GridLayout, Reconstruction>;
-
-public:
-    using info_type = core_type::Info_t;
-
-    explicit ConstrainedTransportTransformer(auto& model, level_t& level, info_type const& info)
-        : model{model}
-        , level{level}
-        , info{info}
-    {
-    }
-
-    void operator()(auto& ct_state, auto& non_ideal_electric_state, auto& mhd_state)
-    {
-        auto& rm = *model.resourcesManager;
-        for (auto& patch : rm.enumerate(level, ct_state, non_ideal_electric_state, mhd_state))
-        {
-            auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
-            core_type constrained_transport_{info, layout};
-            constrained_transport_(ct_state, non_ideal_electric_state, mhd_state);
-        }
-    }
-
-
-    Model& model;
-    level_t& level;
-    info_type const info;
-};
-
-
 template<typename MHDModel, MHDOpts::ReconstructionScheme scheme>
 void UpwindCTKernel<MHDModel, scheme>::run(MHDModel& model,
                                            MHDKernelTypes<MHDModel>::level_t& level,
@@ -52,11 +18,17 @@ void UpwindCTKernel<MHDModel, scheme>::run(MHDModel& model,
                                            MHDKernelTypes<MHDModel>::NonIdeal& nonIdeal,
                                            MHDKernelTypes<MHDModel>::State& state)
 {
+    using GridLayout = MHDModel::gridlayout_type;
     using ConstrainedTransport_t
-        = ConstrainedTransportTransformer<typename MHDModel::gridlayout_type, MHDModel,
-                                          core::ReconstructionOf<scheme>::template type>;
+        = core::UpwindConstrainedTransport<GridLayout,
+                                           core::ReconstructionOf<scheme>::template type>;
 
-    ConstrainedTransport_t{model, level, info}(ct, nonIdeal, state);
+    auto& rm = *model.resourcesManager;
+    for (auto& patch : rm.enumerate(level, ct, nonIdeal, state))
+    {
+        auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
+        ConstrainedTransport_t{info, layout}(ct, nonIdeal, state);
+    }
 }
 
 } // namespace PHARE::solver

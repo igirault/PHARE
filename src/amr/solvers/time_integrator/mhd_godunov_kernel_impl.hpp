@@ -12,41 +12,6 @@
 
 namespace PHARE::solver
 {
-template<typename Model, typename FVMethod>
-class FVMethodTransformer
-{
-    using GridLayout = Model::gridlayout_type;
-    using level_t    = Model::amr_types::level_t;
-    using core_type  = FVMethod;
-
-public:
-    using info_type = core_type::Info_t;
-
-    explicit FVMethodTransformer(auto& model, level_t& level, info_type const& info)
-        : model{model}
-        , level{level}
-        , info{info}
-    {
-    }
-
-
-    void operator()(auto& ct_state, auto& non_ideal_electric_state, auto& state, auto& fluxes)
-    {
-        auto& rm = *model.resourcesManager;
-        for (auto& patch : rm.enumerate(level, ct_state, non_ideal_electric_state, state, fluxes))
-        {
-            auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
-            core_type finite_volume_method{info, layout};
-            finite_volume_method(ct_state, non_ideal_electric_state, state, fluxes);
-        }
-    }
-
-    Model& model;
-    level_t& level;
-    info_type const& info;
-};
-
-
 template<typename MHDModel, MHDOpts::ReconstructionScheme scheme,
          MHDOpts::RiemannSolverType riemann>
 void GodunovKernel<MHDModel, scheme, riemann>::run(
@@ -54,12 +19,17 @@ void GodunovKernel<MHDModel, scheme, riemann>::run(
     MHDKernelTypes<MHDModel>::CTState& ct, MHDKernelTypes<MHDModel>::NonIdeal& nonIdeal,
     MHDKernelTypes<MHDModel>::State& state, MHDKernelTypes<MHDModel>::Fluxes& fluxes)
 {
+    using GridLayout = MHDModel::gridlayout_type;
     using Godunov_t
-        = core::Godunov<typename MHDModel::gridlayout_type,
-                        core::ReconstructionOf<scheme>::template type,
+        = core::Godunov<GridLayout, core::ReconstructionOf<scheme>::template type,
                         typename core::RiemannSolverOf<riemann>::type, core::MHDEquations>;
 
-    FVMethodTransformer<MHDModel, Godunov_t>{model, level, info}(ct, nonIdeal, state, fluxes);
+    auto& rm = *model.resourcesManager;
+    for (auto& patch : rm.enumerate(level, ct, nonIdeal, state, fluxes))
+    {
+        auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
+        Godunov_t{info, layout}(ct, nonIdeal, state, fluxes);
+    }
 }
 
 } // namespace PHARE::solver
