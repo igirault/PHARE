@@ -108,19 +108,33 @@ Restarts
            11 chars, 5 decimals        of ranks
 
 * Written by SAMRAI's ``RestartManager``, one file per rank; PHARE adds the
-  patch data ids, the serialized simulation and ``t``
-  (:src:`src/restarts/detail/h5writer.hpp#L42-L63`).
+  patch data ids, the serialized simulation, ``t`` and the step, then
+  ``phare_index.h5`` next to ``restore.000000``: every patch of every level
+  with its box, rank and local id
+  (:src:`src/restarts/detail/h5writer.hpp#L43-L69`,
+  :src:`src/amr/restart/restart_index.hpp#L47-L102`).
 * Constant ``dt``: the folder is named after the requested time, like the
   diagnostics, so ``restart_time=<requested time>`` finds it; the file keeps
   ``t``, the exact time the restarted run starts from.
 * Path built in ``getRestartFileFullPath``
-  (:src:`src/amr/wrappers/hierarchy.hpp#L75-L85`); on load, Python and
-  SAMRAI open ``nodes.<current number of ranks>``: restart with the same
-  number of ranks.
+  (:src:`src/amr/wrappers/hierarchy.hpp#L76-L86`). ``restart_kind`` picks the
+  load (:src:`pyphare/pyphare/pharein/restarts.py#L189-L202`): with
+  ``nodes.<current number of ranks>`` present and the same
+  ``max_nbr_levels``, SAMRAI reads the files itself (``loadPath``); otherwise
+  PHARE builds the hierarchy as for a new run and ``RestartRestorer`` fills
+  each written level from the written patches that overlap the new ones
+  (:src:`src/amr/restart/restart_restorer.hpp#L32-L272`), called from
+  ``MultiPhysicsIntegrator::initializeLevelData``. The written level boxes are
+  given to ``StandardTagAndInitialize`` as refinement boxes for the first
+  regrid cycle; the user's tagging takes over from the second.
 * Load: ``restart_time="auto"`` picks the latest saved time
   (:src:`pyphare/pyphare/pharein/restarts.py#L57-L74`); only ``cells``,
   ``dl``, ``max_nbr_levels`` are compared with the saved run
-  (:src:`pyphare/pyphare/pharein/restarts.py#L167-L187`).
+  (:src:`pyphare/pyphare/pharein/restarts.py#L219-L240`).
+* On the restorer's path SAMRAI's step count starts at 0, so a tagging run
+  restarted from an odd step regrids level 0 one step off;
+  ``warn_regrid_parity`` says so
+  (:src:`pyphare/pyphare/pharein/restarts.py#L205-L216`).
 * ``keep_last`` deletes older time folders after a new restart
   (:src:`pyphare/pyphare/pharein/restarts.py#L17-L52`).
 

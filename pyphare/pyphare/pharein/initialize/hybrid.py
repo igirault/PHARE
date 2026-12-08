@@ -35,11 +35,6 @@ def _populate_populations(dp, sim):
         d = modelDict[pop]
         dp.add_string(pop_path + f"{pop_index:d}/name", pop)
         dp.add_double(pop_path + f"{pop_index:d}/mass", d["mass"])
-        dp.add_double(partinit_path + "charge", d["charge"])
-        if sim.init_options is not None:
-            dp.add_string(partinit_path + "name", "samraih5")
-            continue
-
         dp.add_string(partinit_path + "name", "maxwellian")
 
         dp.add_init_function(sim.ndim, partinit_path + "density", d["density"])
@@ -50,6 +45,7 @@ def _populate_populations(dp, sim):
             dp.add_init_function(
                 sim.ndim, partinit_path + f"thermal_velocity_{k}", d[f"vth{k}"]
             )
+        dp.add_double(partinit_path + "charge", d["charge"])
         dp.add_string(partinit_path + "basis", "cartesian")
         if "init" in d and "seed" in d["init"]:
             dp.add_optional_size_t(partinit_path + "init/seed", d["init"]["seed"])
@@ -64,9 +60,6 @@ def _populate_electromagnetic(dp, sim):
     dp.add_string("simulation/electromag/name", "EM")
     dp.add_string("simulation/electromag/electric/name", "E")
     dp.add_string("simulation/electromag/magnetic/name", "B")
-
-    if sim.init_options is not None:
-        return
 
     maginit_path = "simulation/electromag/magnetic/initializer/"
     dp.add_init_function(sim.ndim, maginit_path + "x_component", modelDict["bx"])

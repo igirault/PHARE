@@ -10,6 +10,7 @@
 #include "initializer/data_provider.hpp"
 
 #include "hdf5/detail/h5/h5_file.hpp"
+#include "amr/restart/restart_index.hpp"
 
 namespace PHARE::restarts::h5
 {
@@ -40,9 +41,11 @@ public:
 
 
     // timestamp: the time reached, kept in the file; label: the time the folder is named after
-    void dump(RestartsProperties const& properties, double timestamp, double label)
+    void dump(RestartsProperties const& properties, double timestamp, double label,
+              std::size_t step)
     {
-        auto restart_file = writeRestartFile(restartFilePathForTime(path_, label));
+        auto const time_folder = restartFilePathForTime(path_, label);
+        auto restart_file      = writeRestartFile(time_folder);
 
         // write model patch_data_ids to file with highfive
         // SAMRAI restart files are PER RANK
@@ -58,8 +61,11 @@ public:
             properties.fileAttributes["serialized_simulation"].template to<std::string>());
 
         h5File.write_attribute("/phare", "time", timestamp);
+        h5File.write_attribute("/phare", "step", static_cast<std::uint64_t>(step));
 
         mpi::barrier();
+
+        amr::writeRestartIndex(hierarchy_, time_folder, timestamp, step);
     }
 
 

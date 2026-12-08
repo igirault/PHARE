@@ -251,7 +251,7 @@ why PHARE needs an HDF5 library built for MPI (without it the run stops with
 
 .. note::
 
-   A restart must be run with the same number of ranks as the run that wrote
+   A restart can be run with another number of ranks than the run that wrote
    it (see :doc:`restarts`).
 
 On a cluster, with many ranks: :doc:`/hpc/running_at_scale` (patch sizes, output,

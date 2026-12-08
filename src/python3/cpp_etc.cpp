@@ -90,14 +90,18 @@ namespace
         return std::ranges::min(files).string();
     }
 
+    std::string samrai_restart_file(std::string const& folder)
+    {
+        auto const native = mpi::is_init()
+                                ? PHARE::amr::HierarchyRestarter::getRestartFileFullPath(folder)
+                                : std::string{};
+        return std::filesystem::exists(native) ? native : first_restart_file(folder);
+    }
+
     double restored_time(std::string const& folder)
     {
         _PHARE_WITH_HIGHFIVE({
-            auto const file = mpi::is_init()
-                                  ? PHARE::amr::HierarchyRestarter::getRestartFileFullPath(folder)
-                                  : first_restart_file(folder);
-            if (!std::filesystem::exists(file))
-                throw std::runtime_error("no restart file " + file + " under " + folder);
+            auto const file = samrai_restart_file(folder);
 
             {
                 PHARE::hdf5::h5::HighFiveFile h5File{file, HighFive::File::ReadOnly,
@@ -129,6 +133,33 @@ namespace
 
         throw std::runtime_error("PHARE not built with highfive support");
     }
+
+    int restored_step(std::string const& folder)
+    {
+        _PHARE_WITH_HIGHFIVE({
+            auto const file = samrai_restart_file(folder);
+
+            {
+                PHARE::hdf5::h5::HighFiveFile h5File{file, HighFive::File::ReadOnly,
+                                                     /*para=*/false};
+                auto const phare = h5File.file().getGroup("/phare");
+                if (phare.hasAttribute("step"))
+                    return static_cast<int>(phare.getAttribute("step").read<std::uint64_t>());
+            }
+
+            SAMRAI::tbox::HDFDatabase db{"restored_step"};
+            db.open(file);
+            auto step = -1;
+            if (db.keyExists("TimeRefinementIntegrator"))
+                if (auto const integrator = db.getDatabase("TimeRefinementIntegrator");
+                    integrator->keyExists("d_integrator_step"))
+                    step = integrator->getInteger("d_integrator_step");
+            db.close();
+            return step;
+        });
+
+        throw std::runtime_error("PHARE not built with highfive support");
+    }
 } // namespace
 
 auto samrai_version()
@@ -142,9 +173,6 @@ auto samrai_version()
 
 PYBIND11_MODULE(cpp_etc, m)
 {
-    auto samrai_restart_file = [](std::string path) {
-        return PHARE::amr::HierarchyRestarter::getRestartFileFullPath(path);
-    };
     py::class_<core::Span<double>, py::smart_holder>(m, "Span");
     // buffer protocol so np.asarray(span) is a zero-copy (readonly) view
     py::class_<core::Span<double const>, py::smart_holder>(m, "ConstSpan", py::buffer_protocol())
@@ -194,7 +222,7 @@ PYBIND11_MODULE(cpp_etc, m)
 
     m.def("phare_build_config", []() { return PHARE::build_config(); });
 
-    m.def("patch_data_ids", [&](std::string const& path) -> std::vector<int> {
+    m.def("patch_data_ids", [](std::string const& path) -> std::vector<int> {
         _PHARE_WITH_HIGHFIVE({
             auto const& restart_file = samrai_restart_file(path);
             PHARE::hdf5::h5::HighFiveFile h5File{restart_file, HighFive::File::ReadOnly,
@@ -205,7 +233,8 @@ PYBIND11_MODULE(cpp_etc, m)
         throw std::runtime_error("PHARE not built with highfive support");
     });
     m.def("restored_time", restored_time);
-    m.def("serialized_simulation_string", [&](std::string const& path) -> std::string {
+    m.def("restored_step", restored_step);
+    m.def("serialized_simulation_string", [](std::string const& path) -> std::string {
         _PHARE_WITH_HIGHFIVE({
             auto const& restart_file = samrai_restart_file(path);
             PHARE::hdf5::h5::HighFiveFile h5File{restart_file, HighFive::File::ReadOnly,

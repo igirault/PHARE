@@ -186,7 +186,37 @@ def conserve_existing(sim):
 # ------------------------------------------------------------------------------
 
 
-def is_restartable_compared_to(curr_sim, prev_sim):
+def restart_kind(time_folder, mpi_size, curr_max_levels, prev_max_levels, force=False):
+    import glob
+
+    if curr_max_levels < prev_max_levels:
+        raise ValueError(
+            f"max_nbr_levels ({curr_max_levels}) cannot be lower than the restarted run's ({prev_max_levels})"
+        )
+    root = os.path.join(time_folder, "restore.000000")
+    if not glob.glob(os.path.join(root, "nodes.*")):
+        raise ValueError(f"no nodes.* folder in {root}")
+    native = os.path.isdir(os.path.join(root, f"nodes.{mpi_size:07d}"))
+    if force or not native or curr_max_levels > prev_max_levels:
+        return "any_rank_count"
+    return "native"
+
+
+def warn_regrid_parity(refinement, max_nbr_levels, step):
+    if refinement != "tagging" or max_nbr_levels < 2 or step < 0 or step % 2 == 0:
+        return
+    import warnings
+
+    warnings.warn(
+        f"restarting a tagging run on another number of ranks or with more levels from the "
+        f"odd step {step}: level 0 regrids on the even steps of the restarted run, one step "
+        f"later than in the run that wrote the restart, so the two runs part after the first "
+        f"regrid. Write restarts on even steps to restart exactly.",
+        stacklevel=2,
+    )
+
+
+def is_restartable_compared_to(curr_sim, prev_sim, any_rank_count=False):
     import operator
 
     failed = []
@@ -199,7 +229,8 @@ def is_restartable_compared_to(curr_sim, prev_sim):
                 failed.append((key, curr, prev, op))
 
     # use negative operator for printing
-    _do(operator.ne, ["cells", "dl", "max_nbr_levels"])
+    _do(operator.ne, ["cells", "dl"])
+    _do(operator.lt if any_rank_count else operator.ne, ["max_nbr_levels"])
 
     if failed:
         print("ERROR: Simulation not restartable - variable mismatch")

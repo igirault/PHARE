@@ -18,7 +18,6 @@ def populateDict(sim):
     serialized_sim = serialize_sim(sim)
     populate_diagnostics(dp, sim, serialized_sim)
     populate_restarts(dp, sim, serialized_sim)
-    populate_init_from_restart(dp, sim)
 
 
 def populate_grid(dp, sim):
@@ -179,10 +178,20 @@ def populate_restarts(dp, sim, serialized_sim):
         if not os.path.exists(restart_file_load_path):
             raise ValueError(f"PHARE restart file not found for time {restart_time}")
 
+        from pyphare import cpp
+
         deserialized_simulation = deserialize_sim(
             _serialized_simulation_string(restart_file_load_path)
         )
-        if not sim.is_restartable_compared_to(deserialized_simulation):
+        kind = restarts.restart_kind(
+            restart_file_load_path,
+            cpp.mpi_size(),
+            sim.max_nbr_levels,
+            deserialized_simulation.max_nbr_levels,
+            restart_options.get("any_rank_count", False),
+        )
+        any_rank_count = kind == "any_rank_count"
+        if not sim.is_restartable_compared_to(deserialized_simulation, any_rank_count):
             raise ValueError(
                 "deserialized Restart simulation is incompatible with configured simulation parameters"
             )
@@ -190,7 +199,16 @@ def populate_restarts(dp, sim, serialized_sim):
         dp.add_vector_int(
             restarts_path + "restart_ids", _patch_data_ids(restart_file_load_path)
         )
-        dp.add_string(restarts_path + "loadPath", restart_file_load_path)
+        if any_rank_count:
+            dp.add_string(restarts_path + "restore/path", restart_file_load_path)
+        else:
+            dp.add_string(restarts_path + "loadPath", restart_file_load_path)
+
+        step = cpp_etc_lib().restored_step(restart_file_load_path)
+        if step >= 0:
+            dp.add_int(restarts_path + "step", step)
+        if any_rank_count and cpp.mpi_rank() == 0:
+            restarts.warn_regrid_parity(sim.refinement, sim.max_nbr_levels, step)
 
     if "mode" in restart_options:
         dp.add_string(restarts_path + "mode", restart_options["mode"])
@@ -209,61 +227,6 @@ def populate_restarts(dp, sim, serialized_sim):
         )
 
     dp.add_string(restarts_path + "serialized_simulation", serialized_sim)
-
-
-def populate_init_from_restart(dp, sim):
-    if sim.init_options is None:
-        return
-
-    if "MHDModel" in sim.model_options:
-        raise ValueError("init_options is only supported for the HybridModel")
-
-    from pyphare.cpp import cpp_etc_lib
-
-    init_options = sim.init_options
-    restart_time = init_options["restart_time"]
-    load_path = cpp_etc_lib().restart_path_for_time(init_options["dir"], restart_time)
-    if not os.path.exists(load_path):
-        raise ValueError(f"PHARE restart file not found for time {restart_time}")
-
-    mpi_size = init_options.get("mpi_size", _restart_mpi_size(load_path))
-
-    deserialized_simulation = deserialize_sim(
-        _restart_serialized_simulation(load_path, mpi_size)
-    )
-    if not sim.is_restartable_compared_to(deserialized_simulation):
-        raise ValueError(
-            "deserialized Restart simulation is incompatible with configured simulation parameters"
-        )
-
-    path = "simulation/init_from_restart/"
-    dp.add_string(path + "dir", load_path)
-    dp.add_int(path + "mpi_size", mpi_size)
-    dp.add_int(path + "index", 0)
-
-
-def _restart_nodes_dir(load_path, mpi_size):
-    return os.path.join(load_path, "restore.000000", f"nodes.{mpi_size:07d}")
-
-
-def _restart_mpi_size(load_path):
-    import glob
-
-    nodes = glob.glob(os.path.join(load_path, "restore.000000", "nodes.*"))
-    if len(nodes) != 1:
-        raise ValueError(
-            f"expected exactly one nodes.* directory in {load_path}, found {len(nodes)}"
-        )
-    return int(nodes[0].rsplit(".", 1)[1])
-
-
-def _restart_serialized_simulation(load_path, mpi_size):
-    import h5py
-
-    proc0 = os.path.join(_restart_nodes_dir(load_path, mpi_size), "proc.0000000")
-    with h5py.File(proc0, "r") as h5:
-        serialized = h5["phare"].attrs["serialized_simulation"]
-    return serialized.decode() if isinstance(serialized, bytes) else serialized
 
 
 def _populate_refinement_boxes(dp, refinement_boxes):

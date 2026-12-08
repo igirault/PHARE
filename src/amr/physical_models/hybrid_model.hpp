@@ -2,7 +2,6 @@
 #define PHARE_HYBRID_MODEL_HPP
 
 
-#include "amr/data/initializers/samrai_restart_reader.hpp"
 #include "amr/messengers/hybrid_messenger_info.hpp"
 #include "amr/physical_models/external_field_manager.hpp"
 #include "amr/physical_models/physical_model.hpp"
@@ -15,8 +14,6 @@
 
 #include "initializer/data_provider.hpp"
 
-#include <memory>
-#include <optional>
 #include <string>
 
 namespace PHARE::solver
@@ -97,7 +94,6 @@ public:
         , state{dict}
         , externalFieldManager{model_name, dict}
         , resourcesManager{_resourcesManager}
-        , initFromRestart_{initFromRestart(dict)}
     {
         // no boundary conditions in hybrid for now, but boundaryManager needed by the messenger, so
         // we create a dummy one
@@ -147,26 +143,6 @@ public:
     //-------------------------------------------------------------------------
 
     std::unordered_map<std::string, std::shared_ptr<core::NdArrayVector<dimension, int>>> tags;
-
-private:
-    struct InitFromRestart
-    {
-        std::string dir;
-        int mpi_size;
-        int index;
-    };
-
-    static std::optional<InitFromRestart> initFromRestart(PHARE::initializer::PHAREDict const& dict)
-    {
-        if (!dict.contains("init_from_restart"))
-            return std::nullopt;
-        auto const& opts = dict["init_from_restart"];
-        return InitFromRestart{opts["dir"].template to<std::string>(),
-                               opts["mpi_size"].template to<int>(),
-                               opts["index"].template to<int>()};
-    }
-
-    std::optional<InitFromRestart> initFromRestart_;
 };
 
 
@@ -182,28 +158,12 @@ template<typename GridLayoutT, typename Electromag, typename Ions, typename Elec
 void HybridModel<GridLayoutT, Electromag, Ions, Electrons, AMR_Types, Grid_t>::initialize(
     level_t& level)
 {
-    std::unique_ptr<amr::SamraiRestartReader<dimension>> restartReader;
-    if (initFromRestart_)
-        restartReader = std::make_unique<amr::SamraiRestartReader<dimension>>(
-            initFromRestart_->dir, initFromRestart_->index, initFromRestart_->mpi_size,
-            level.getLevelNumber());
-
     auto& rm = *(this->resourcesManager);
     for (auto& patch : rm.enumerate(level, *this))
     {
         // first initialize the ions
         auto layout = amr::layoutFromPatch<gridlayout_type>(*patch);
         auto& ions  = state.ions;
-
-        if (restartReader)
-        {
-            for (auto& pop : ions)
-                restartReader->loadDomainParticles(pop.domainParticles(), pop.name(),
-                                                   layout.AMRBox());
-            for (auto& component : state.electromag.B)
-                restartReader->loadField(component, layout, state.electromag.B.name());
-            continue;
-        }
 
         for (auto& pop : ions)
         {

@@ -26,6 +26,7 @@
 #include <SAMRAI/tbox/RestartManager.h>
 
 #include <limits>
+#include <sstream>
 #include <stdexcept>
 #include <tuple>
 
@@ -35,6 +36,9 @@
 
 #include "amr/load_balancing/load_balancer_details.hpp"
 #include "amr/load_balancing/coarsest_rebalance_check.hpp"
+#include "amr/amr_constants.hpp"
+#include "amr/restart/restore_load_balancer.hpp"
+#include "amr/restart/restart_restorer_interface.hpp"
 
 
 namespace PHARE::amr
@@ -85,7 +89,20 @@ public:
                 + " from t = " + core::to_string_exact(t));
     }
 
-    void initialize() { timeRefIntegrator_->initializeHierarchy(); }
+    void initialize()
+    {
+        timeRefIntegrator_->initializeHierarchy();
+        if (restoreLoadBalancer_)
+            restoreLoadBalancer_->restored();
+        if (is_restoring and is_tagging_refinement)
+            std::ignore
+                = standardTag_->refineUserBoxInputOnly(1, timeRefIntegrator_->getIntegratorTime());
+        if (is_restoring and !is_tagging_refinement
+            and timeRefIntegrator_->getPatchHierarchy()->getMaxNumberOfLevels() > 1)
+            recordRefineBoxesInUse_();
+    }
+
+    std::size_t stepIndex() const { return time_step_idx; }
 
     auto griddingAlgorithm() const { return timeRefIntegrator_->getGriddingAlgorithm(); }
 
@@ -94,18 +111,33 @@ public:
                std::shared_ptr<SAMRAI::algs::TimeRefinementLevelStrategy> timeRefLevelStrategy,
                std::shared_ptr<SAMRAI::mesh::StandardTagAndInitStrategy> tagAndInitStrategy,
                std::shared_ptr<SAMRAI::mesh::CascadePartitioner> loadBalancer, //
-               double endTime, amr::LoadBalancerDetails const& lb_info, int loadBalancerPatchId);
+               double endTime, amr::LoadBalancerDetails const& lb_info, int loadBalancerPatchId,
+               IRestartRestorer const* restorer = nullptr);
 
 private:
     amr::LoadBalancerDetails const lb_info_;
     bool const is_tagging_refinement = false;
     bool const is_hybrid_coarsest    = false;
+    bool const is_restoring          = false;
     int loadBalancerPatchId_         = -1;
     std::size_t time_step_idx        = 0;
     CoarsestRebalanceCheck auto_rebalance_check_;
 
 
     std::shared_ptr<SAMRAI::algs::TimeRefinementIntegrator> timeRefIntegrator_;
+    std::shared_ptr<SAMRAI::mesh::StandardTagAndInitialize> standardTag_;
+    std::shared_ptr<RestoreLoadBalancer> restoreLoadBalancer_;
+
+    void recordRefineBoxesInUse_()
+    {
+        auto const step = timeRefIntegrator_->getIntegratorStep();
+        auto const time = timeRefIntegrator_->getIntegratorTime();
+        for (auto const cycle : {step + 1, step})
+        {
+            SAMRAI::hier::BoxContainer boxes;
+            std::ignore = standardTag_->getUserSuppliedRefineBoxes(boxes, 0, cycle, time);
+        }
+    }
 
 
     // essentially CascadePartitioner::computeNonUniformWorkload which is private
@@ -154,6 +186,17 @@ template<std::size_t dimension>
 std::shared_ptr<SAMRAI::tbox::MemoryDatabase>
 getUserRefinementBoxesDatabase(PHARE::initializer::PHAREDict const& amr);
 
+template<std::size_t dimension>
+std::shared_ptr<SAMRAI::tbox::MemoryDatabase>
+getRestoreRefinementDatabase(PHARE::initializer::PHAREDict const& dict,
+                             IRestartRestorer const* restorer);
+
+inline bool isRestoring(PHARE::initializer::PHAREDict const& dict)
+{
+    return dict["simulation"].contains("restarts")
+           and dict["simulation"]["restarts"].contains("restore");
+}
+
 
 
 
@@ -164,10 +207,12 @@ Integrator<_dimension>::Integrator(
     std::shared_ptr<SAMRAI::algs::TimeRefinementLevelStrategy> timeRefLevelStrategy,
     std::shared_ptr<SAMRAI::mesh::StandardTagAndInitStrategy> tagAndInitStrategy,
     std::shared_ptr<SAMRAI::mesh::CascadePartitioner> loadBalancer, double endTime,
-    amr::LoadBalancerDetails const& lb_info, int loadBalancerPatchId)
+    amr::LoadBalancerDetails const& lb_info, int loadBalancerPatchId,
+    IRestartRestorer const* restorer)
     : lb_info_{lb_info}
     , is_tagging_refinement{_is_tagging_refinement(dict)}
     , is_hybrid_coarsest{_is_hybrid_coarsest(dict)}
+    , is_restoring{isRestoring(dict)}
     , loadBalancerPatchId_{loadBalancerPatchId}
     , auto_rebalance_check_{lb_info_}
     , _rebalance_check{lb_info_.automatic ? std::bind(&Integrator::tolerance_rebalance_check, this)
@@ -176,8 +221,11 @@ Integrator<_dimension>::Integrator(
     loadBalancer->setSAMRAI_MPI(
         SAMRAI::tbox::SAMRAI_MPI::getSAMRAIWorld()); // TODO Is it really needed ?
 
-    auto refineDB    = getUserRefinementBoxesDatabase<dimension>(dict["simulation"]["AMR"]);
-    auto standardTag = std::make_shared<SAMRAI::mesh::StandardTagAndInitialize>(
+    bool const restoring = is_restoring;
+    auto refineDB        = restoring
+                               ? getRestoreRefinementDatabase<dimension>(dict, restorer)
+                               : getUserRefinementBoxesDatabase<dimension>(dict["simulation"]["AMR"]);
+    standardTag_         = std::make_shared<SAMRAI::mesh::StandardTagAndInitialize>(
         "StandardTagAndInitialize", tagAndInitStrategy.get(), refineDB);
 
     auto clustering = [&]() -> std::shared_ptr<SAMRAI::mesh::BoxGeneratorStrategy> {
@@ -202,15 +250,20 @@ Integrator<_dimension>::Integrator(
         throw std::runtime_error(std::string{"Unknown clustering type "} + clustering_type);
     }();
 
+    if (restoring and lb_info_.active)
+        restoreLoadBalancer_ = std::make_shared<RestoreLoadBalancer>(
+            loadBalancer, SAMRAI::tbox::Dimension{dimension}, lb_info_.tolerance);
+
     auto gridding = std::make_shared<SAMRAI::mesh::GriddingAlgorithm>(
-        hierarchy, "GriddingAlgorithm", std::shared_ptr<SAMRAI::tbox::Database>{}, standardTag,
-        clustering, loadBalancer);
+        hierarchy, "GriddingAlgorithm", std::shared_ptr<SAMRAI::tbox::Database>{}, standardTag_,
+        clustering, loadBalancer, restoreLoadBalancer_);
 
     std::shared_ptr<SAMRAI::tbox::Database> db
         = std::make_shared<SAMRAI::tbox::MemoryDatabase>("TRIdb");
 
 
-    db->putDouble("start_time", 0.0);
+    db->putDouble("start_time",
+                  restoring ? dict["simulation"]["start_time"].template to<double>() : 0.0);
     db->putDouble("end_time", endTime);
 
     // PHARE never asks SAMRAI whether steps remain, so this limit must not bind. With
@@ -235,11 +288,16 @@ Integrator<_dimension>::Integrator(
     timeRefIntegrator_ = std::make_shared<SAMRAI::algs::TimeRefinementIntegrator>(
         "TimeRefinementIntegrator", db, hierarchy, timeRefLevelStrategy, gridding);
 
+    if (restoring)
+        time_step_idx
+            = static_cast<std::size_t>(cppdict::get_value(dict, "simulation/restarts/step", 0));
+
     if (SAMRAI::tbox::RestartManager::getManager()->isFromRestart())
     {
         // the step count goes on from the restored one, so that a rebalance cadence keeps the
         // steps of the run the restart continues
-        time_step_idx = static_cast<std::size_t>(timeRefIntegrator_->getIntegratorStep());
+        time_step_idx = static_cast<std::size_t>(cppdict::get_value(
+            dict, "simulation/restarts/step", timeRefIntegrator_->getIntegratorStep()));
 
         // With refinement boxes, SAMRAI rebuilds the refined levels at a regrid only when the
         // boxes changed, and decides so by comparing the tagging method in use with the one it
@@ -252,15 +310,7 @@ Integrator<_dimension>::Integrator(
         // finds it new, as the first call of any run does), then at the restored step, which
         // finds it unchanged, as the run that did not stop would.
         if (!is_tagging_refinement and hierarchy->getMaxNumberOfLevels() > 1)
-        {
-            auto const step = timeRefIntegrator_->getIntegratorStep();
-            auto const time = timeRefIntegrator_->getIntegratorTime();
-            for (auto const cycle : {step + 1, step})
-            {
-                SAMRAI::hier::BoxContainer boxes;
-                std::ignore = standardTag->getUserSuppliedRefineBoxes(boxes, 0, cycle, time);
-            }
-        }
+            recordRefineBoxesInUse_();
     }
 }
 
@@ -344,6 +394,58 @@ getUserRefinementBoxesDatabase(PHARE::initializer::PHAREDict const& amr)
         return tagDB;
     }
     return nullptr;
+}
+
+template<std::size_t dimension>
+std::shared_ptr<SAMRAI::tbox::MemoryDatabase>
+getRestoreRefinementDatabase(PHARE::initializer::PHAREDict const& dict,
+                             IRestartRestorer const* restorer)
+{
+    auto const userDB = getUserRefinementBoxesDatabase<dimension>(dict["simulation"]["AMR"]);
+    if (userDB and userDB->getString("tagging_method") == "REFINE_BOXES")
+        return userDB;
+
+    if (!restorer)
+        throw std::runtime_error("Integrator: restoring without a restorer");
+    auto const levels = restorer->writtenLevelBoxes();
+    int const ratio   = static_cast<int>(refinementRatio);
+    auto const dim    = SAMRAI::tbox::Dimension{dimension};
+
+    auto db         = std::make_shared<SAMRAI::tbox::MemoryDatabase>("StandardTagAndInitialize");
+    auto at0        = db->putDatabase("at_0");
+    auto restoreTag = at0->putDatabase("tag_0");
+    at0->putInteger("cycle", 0);
+    restoreTag->putString("tagging_method", levels.size() > 1 ? "REFINE_BOXES" : "NONE");
+    for (std::size_t ln = 1; ln < levels.size(); ++ln)
+    {
+        std::vector<SAMRAI::tbox::DatabaseBox> boxes;
+        for (auto const& box : levels[ln])
+        {
+            int lower[dimension];
+            int upper[dimension];
+            for (std::size_t d = 0; d < dimension; ++d)
+            {
+                if (box.lower()(d) % ratio != 0 or (box.upper()(d) + 1) % ratio != 0)
+                {
+                    std::ostringstream os;
+                    os << "Integrator: level " << ln << " box " << box
+                       << " is not aligned with the refinement ratio";
+                    throw std::runtime_error(os.str());
+                }
+                lower[d] = box.lower()(d) / ratio;
+                upper[d] = (box.upper()(d) + 1) / ratio - 1;
+            }
+            boxes.emplace_back(dim, lower, upper);
+        }
+        restoreTag->putDatabase("level_" + std::to_string(ln - 1))
+            ->putDatabaseBoxVector("boxes", boxes);
+    }
+
+    auto at1    = db->putDatabase("at_1");
+    auto runTag = at1->putDatabase("tag_0");
+    at1->putInteger("cycle", 1);
+    runTag->putString("tagging_method", userDB ? userDB->getString("tagging_method") : "NONE");
+    return db;
 }
 
 } // namespace PHARE::amr

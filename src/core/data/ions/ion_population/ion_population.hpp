@@ -51,7 +51,7 @@ namespace core
 
         NO_DISCARD auto const& particleInitializerInfo() const
         {
-            assert(particleInitializerInfo_.contains("name"));
+            assert(particleInitializerInfo_.contains("density"));
             return particleInitializerInfo_;
         }
 
