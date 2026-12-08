@@ -112,9 +112,12 @@ Output at scale
 Restarts at scale
 -----------------
 
-* **Restart with the same number of ranks.** A restart is saved as one file
-  per rank, in a folder named after the number of ranks. Restarting with a
-  different ``mpirun -n`` fails to find the files.
+* **Restart on any number of ranks.** A restart is saved as one file per
+  rank, in a folder named after the number of ranks. It can be read with
+  another ``mpirun -n``, and with more refinement levels: run the coarse grid
+  on a few nodes, then go on with finer levels on many (see
+  :doc:`/user_guide/restarts`). Each rank then reads only the files that hold
+  its patches.
 * **Save before the job's time limit.** ``elapsed_timestamps`` asks for a
   restart at given wall-clock times since the start (in seconds, or
   ``datetime.timedelta``), whatever the simulation time:
@@ -157,10 +160,6 @@ build.)
 Common mistakes
 ---------------
 
-* **Restarting on a different number of ranks** — the run stops at setup
-  with ``Unable to open file .../restore.000000/nodes.0000001/proc.0000000``
-  (here: saved on 2 ranks, restarted on 1) — restart with the same
-  ``mpirun -n``.
 * **Serial HDF5 on a cluster** — ``HDF5 NOT PARALLEL!`` — load or build an
   MPI-enabled HDF5 and rebuild PHARE against it.
 * **Many more ranks than patches** — no speed-up, ranks idle — use fewer

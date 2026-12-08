@@ -24,6 +24,9 @@
 #include "diagnostic/diagnostics.hpp"
 
 #include "restarts/restarts.hpp"
+#if PHARE_HAS_HIGHFIVE
+#include "amr/restart/restart_restorer.hpp"
+#endif
 #include "simulator/simulator_def.hpp"
 
 #include <stdexcept>
@@ -108,7 +111,7 @@ public:
     bool dump_restarts(double timestamp, double timestep) override
     {
         if (rMan)
-            return rMan->dump(timestamp, timestep);
+            return rMan->dump(timestamp, timestep, integrator_->stepIndex());
         return false;
     }
 
@@ -127,6 +130,28 @@ protected:
 
 private:
     auto find_model(std::string name);
+
+    std::unique_ptr<amr::IRestartRestorer> makeRestorer_(initializer::PHAREDict const& dict)
+    {
+#if PHARE_HAS_HIGHFIVE
+        auto const& restarts = dict["simulation"]["restarts"];
+        auto const path      = restarts["restore"]["path"].template to<std::string>();
+        auto const ids       = restarts["restart_ids"].template to<std::vector<int>>();
+        if constexpr (has_hybrid_v<opts>)
+            if (hyb_.resman_)
+                return std::make_unique<amr::RestartRestorer<
+                    dimension, typename PHARETypes::Hybrid::Model_t::particle_array_type>>(
+                    path, ids, hyb_.resman_->restart_patch_data_ids());
+        if constexpr (has_mhd_v<opts>)
+            if (mhd_.resman_)
+                return std::make_unique<amr::RestartRestorer<dimension, void>>(
+                    path, ids, mhd_.resman_->restart_patch_data_ids());
+        throw std::runtime_error("Simulator: no model to restore");
+#else
+        throw std::runtime_error(
+            "restarting on another number of ranks needs PHARE built with HighFive");
+#endif
+    }
 
     std::unique_ptr<std::ofstream> static log_file()
     {
@@ -303,8 +328,9 @@ void Simulator<opts>::finalize_init(initializer::PHAREDict const& dict)
     auto const lbm_id = lbm_->getId(); // moved on next line
     multiphysInteg_->setLoadBalancerManager(std::move(lbm_));
 
-    integrator_ = std::make_unique<Integrator>(dict, hierarchy_, multiphysInteg_, multiphysInteg_,
-                                               loadBalancer, finalTime_, lb_info, lbm_id);
+    integrator_  = std::make_unique<Integrator>(dict, hierarchy_, multiphysInteg_, multiphysInteg_,
+                                                loadBalancer, finalTime_, lb_info, lbm_id,
+                                                multiphysInteg_->restorer());
     startTime_   = integrator_->currentTime();
     currentTime_ = startTime_;
 
@@ -466,6 +492,9 @@ void Simulator<opts>::setup(PHARE::initializer::PHAREDict const& dict)
     if (rMan)
         rMan->requests_on_step_grid(timeStepType_ == core::TimeStepType::constant);
 
+    if (amr::isRestoring(dict))
+        multiphysInteg_->setRestorer(makeRestorer_(dict));
+
     if (!anyModel)
     {
         std::string names;
@@ -527,6 +556,7 @@ void Simulator<opts>::initialize()
             throw std::runtime_error("Error - Simulator has no integrator");
 
         integrator_->initialize();
+        multiphysInteg_->setRestorer(nullptr);
 
         // First dt_ for the init dump
         if (timeStepType_ == core::TimeStepType::adaptive)

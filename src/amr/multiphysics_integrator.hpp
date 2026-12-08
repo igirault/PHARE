@@ -11,6 +11,7 @@
 #include "amr/physical_models/physical_model.hpp"
 #include "amr/solvers/solver.hpp"
 #include "amr/tagging/tagger.hpp"
+#include "amr/restart/restart_restorer_interface.hpp"
 
 #include "core/logger.hpp"
 #include "core/utilities/algorithm.hpp"
@@ -349,6 +350,14 @@ namespace solver
                 messenger.registerLevel(hierarchy, levelNumber);
             }
 
+            if (restorer_ and !isRegridding and restorer_->covers(levelNumber))
+            {
+                restoreLevel_(*hierarchy, levelNumber);
+                model.initializeExternalField(*level, initDataTime);
+                load_balancer_manager_->estimate(*level, model);
+                return;
+            }
+
             if (isRegridding and not isRegriddingL0)
                 solver.onRegrid();
 
@@ -471,6 +480,9 @@ namespace solver
             auto const levelNumber = level->getLevelNumber();
             if (isAdaptive_)
                 levelDts_.at(levelNumber) = levelStableDt_(levelNumber, *level, time);
+            if (auto const restored = restoredDtMax_.find(levelNumber);
+                restored != restoredDtMax_.end())
+                return restored->second;
             return levelDts_.at(levelNumber);
         }
 
@@ -511,9 +523,17 @@ namespace solver
          * @param ratio the refinement ratio between the two levels
          * @return the maximum dt allowed on the finer level
          */
-        double getMaxFinerLevelDt(int const /*finerLevelNumber*/, double const coarseDt,
+        double getMaxFinerLevelDt(int const finerLevelNumber, double const coarseDt,
                                   SAMRAI::hier::IntVector const& ratio) override
         {
+            if (auto const restored = restoredDtMax_.find(finerLevelNumber);
+                restored != restoredDtMax_.end())
+            {
+                auto const dt = restored->second;
+                if (!restorer_)
+                    restoredDtMax_.erase(restored);
+                return dt;
+            }
             // whistler waves require the dt ~ dx^2
             // so dividing the mesh size by ratio means dt
             // needs to be divided by ratio^2.
@@ -751,11 +771,43 @@ namespace solver
 
         void setRestartTime(double const time) { restartTime_ = time; }
 
+        amr::IRestartRestorer const* restorer() const { return restorer_.get(); }
+
+        void setRestorer(std::unique_ptr<amr::IRestartRestorer> restorer)
+        {
+            restorer_ = std::move(restorer);
+            if (restorer_ and isAdaptive_)
+                for (int iLevel = 1; iLevel < nbrOfLevels_ and restorer_->covers(iLevel); ++iLevel)
+                    if (auto const dt = restorer_->levelDtMax(iLevel); !std::isnan(dt))
+                        restoredDtMax_[iLevel] = dt;
+        }
+
 
 
     private:
         bool restartInitialized_ = false;
         double restartTime_      = 0;
+        std::unique_ptr<amr::IRestartRestorer> restorer_;
+        std::map<int, double> restoredDtMax_;
+
+        void restoreLevel_(SAMRAI::hier::PatchHierarchy& hierarchy, int const levelNumber)
+        {
+            std::string error;
+            try
+            {
+                restorer_->restore(hierarchy, levelNumber);
+            }
+            catch (std::exception const& e)
+            {
+                error = e.what();
+            }
+            if (mpi::any(!error.empty()))
+                throw std::runtime_error(error.empty()
+                                             ? "RestartRestorer: another rank could not restore "
+                                               "level "
+                                                   + std::to_string(levelNumber)
+                                             : error);
+        }
         int nbrOfLevels_;
         std::unordered_map<std::size_t, double> subcycleEndTimes_;
         std::unordered_map<std::size_t, double> subcycleStartTimes_;

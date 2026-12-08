@@ -22,7 +22,7 @@ namespace PHARE::restarts
 class IRestartsManager
 {
 public:
-    virtual bool dump(double timeStamp, double timeStep) = 0;
+    virtual bool dump(double timeStamp, double timeStep, std::size_t step) = 0;
     // whether the requested times are on the step grid (constant dt), see core::is_due
     virtual void requests_on_step_grid(bool) {}
     inline virtual ~IRestartsManager();
@@ -35,7 +35,7 @@ template<typename Writer>
 class RestartsManager : public IRestartsManager
 {
 public:
-    bool dump(double timeStamp, double timeStep) override;
+    bool dump(double timeStamp, double timeStep, std::size_t step) override;
 
     void requests_on_step_grid(bool const on_grid) override { onStepGrid_ = on_grid; }
 
@@ -142,7 +142,7 @@ RestartsManager<Writer>::addRestartDict(initializer::PHAREDict const& params)
 
 
 template<typename Writer>
-bool RestartsManager<Writer>::dump(double timeStamp, double timeStep)
+bool RestartsManager<Writer>::dump(double timeStamp, double timeStep, std::size_t step)
 {
     if (!restarts_properties_)
         return false; // not active
@@ -156,7 +156,7 @@ bool RestartsManager<Writer>::dump(double timeStamp, double timeStep)
     // steps and drifts from it by their rounding, so restart_time=<requested time> finds it. The
     // file keeps timeStamp, the exact time the restarted run starts from.
     auto const label = onStepGrid_ and requested ? *requested : timeStamp;
-    writer_->dump(*restarts_properties_, timeStamp, label);
+    writer_->dump(*restarts_properties_, timeStamp, label, step);
     return true;
 }
 

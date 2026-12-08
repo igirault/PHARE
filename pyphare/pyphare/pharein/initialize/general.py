@@ -178,10 +178,20 @@ def populate_restarts(dp, sim, serialized_sim):
         if not os.path.exists(restart_file_load_path):
             raise ValueError(f"PHARE restart file not found for time {restart_time}")
 
+        from pyphare import cpp
+
         deserialized_simulation = deserialize_sim(
             _serialized_simulation_string(restart_file_load_path)
         )
-        if not sim.is_restartable_compared_to(deserialized_simulation):
+        kind = restarts.restart_kind(
+            restart_file_load_path,
+            cpp.mpi_size(),
+            sim.max_nbr_levels,
+            deserialized_simulation.max_nbr_levels,
+            restart_options.get("any_rank_count", False),
+        )
+        any_rank_count = kind == "any_rank_count"
+        if not sim.is_restartable_compared_to(deserialized_simulation, any_rank_count):
             raise ValueError(
                 "deserialized Restart simulation is incompatible with configured simulation parameters"
             )
@@ -189,7 +199,16 @@ def populate_restarts(dp, sim, serialized_sim):
         dp.add_vector_int(
             restarts_path + "restart_ids", _patch_data_ids(restart_file_load_path)
         )
-        dp.add_string(restarts_path + "loadPath", restart_file_load_path)
+        if any_rank_count:
+            dp.add_string(restarts_path + "restore/path", restart_file_load_path)
+        else:
+            dp.add_string(restarts_path + "loadPath", restart_file_load_path)
+
+        step = cpp_etc_lib().restored_step(restart_file_load_path)
+        if step >= 0:
+            dp.add_int(restarts_path + "step", step)
+        if any_rank_count and cpp.mpi_rank() == 0:
+            restarts.warn_regrid_parity(sim.refinement, sim.max_nbr_levels, step)
 
     if "mode" in restart_options:
         dp.add_string(restarts_path + "mode", restart_options["mode"])

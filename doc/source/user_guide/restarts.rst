@@ -148,8 +148,9 @@ How it works
   the particles and fields saved at that time and goes on from there. Keep the model and electron
   blocks in the script: it is the same simulation, continued.
 * **Check at start.** The new script must describe the same grid as the one
-  that wrote the restart: ``cells``, ``dl`` and ``max_nbr_levels`` are compared,
-  and PHARE stops if one differs. Nothing else is compared: keep every other
+  that wrote the restart: ``cells`` and ``dl`` are compared, and PHARE stops if
+  one differs. ``max_nbr_levels`` may grow (see `Another number of ranks, or
+  more levels`_) but not shrink. Nothing else is compared: keep every other
   setting identical too (model, populations, ``interp_order``, scheme options,
   ``time_step``); only ``final_time`` (or ``time_step_nbr``), the diagnostics
   and the restart options should change.
@@ -199,6 +200,11 @@ All keys go in the ``restart_options`` dictionary of
      - Keep only the ``N`` most recent restart folders in ``dir``; older ones
        are deleted as new ones are written.
      - none: keep all
+   * - ``any_rank_count``
+     - ``True`` reads the restart the way PHARE reads it on another number of
+       ranks (see `Another number of ranks, or more levels`_), even when the
+       number of ranks and of levels are unchanged. Mostly for testing.
+     - ``False``
 
 .. tip::
 
@@ -217,13 +223,77 @@ All keys go in the ``restart_options`` dictionary of
    ``keep_last=2`` to limit the disk used.
 
 
+Another number of ranks, or more levels
+---------------------------------------
+
+A restart can be read with another ``mpirun -n`` than the run that wrote it,
+and with a larger ``max_nbr_levels``. A typical use: run the coarse grid alone
+on a few cores until the solution has settled, then go on with finer levels on
+more cores. With ``run1.py`` above started as ``mpirun -n 4``, the second
+script adds a refined level and is started as ``mpirun -n 16``:
+
+.. code-block:: python
+
+   from pyphare.core.box import Box1D
+
+   sim = ph.Simulation(
+       cells=200,                 # same grid as run1.py
+       dl=0.5,
+       time_step=0.01,
+       final_time=50.0,
+       refinement_boxes={"L0": {"B0": Box1D(50, 99)}},  # new: a level 1
+       diag_options={"format": "phareh5",
+                     "options": {"dir": "first_run"}},
+       restart_options={"dir": "restarts",
+                        "mode": "conserve",
+                        "restart_time": 25.0},
+   )
+
+Nothing else changes in the script. PHARE takes this path by itself when the
+restart folder has no ``nodes.*`` folder for the current number of ranks, or
+when ``max_nbr_levels`` is larger than in the run that wrote it.
+
+* **The written levels come back exactly as they were**: same patches, same
+  particles, same fields. Only the share of patches between ranks changes
+  (by number of cells). From there the run goes on as the run that did not
+  stop would have, to round-off, with constant and with adaptive time steps
+  (but see the warning below for tagging).
+* **A level that was not written** is built at the restart time by refining
+  the level below it, as when a new level appears at a regrid.
+* **Refinement boxes** are taken from the new script. They may differ from the
+  written ones as long as the written levels cover them: data is read from
+  the written patches, wherever they were. A box that reaches outside the
+  written level stops the run (see `Common mistakes`_).
+* **Tagging**: the written levels are restored with their written boxes; tagging
+  takes over at the first regrid.
+* Each rank opens only the files of the written ranks whose patches overlap
+  its own. It finds them in ``phare_index.h5``, written in each restart folder.
+  A restart folder written before this index existed can still be read, but
+  then every rank opens every file to find the patches, which is slow on many
+  ranks.
+
+.. warning::
+
+   **Tagging runs: restart from an even step.** In a restarted run, level 0
+   regrids on the even steps counted from the restart. If the restart was
+   written at an odd step, those regrids come one step later than in the run
+   that wrote it, and the two runs part after the first one (the result is
+   still a valid simulation, just not the same one). PHARE prints a warning
+   when this happens. With a constant ``time_step``, give ``timestamps`` that
+   are multiples of ``2 * time_step``. With adaptive time steps the step
+   cannot be chosen: the warning tells you when it happened. Runs with
+   refinement boxes are not affected, and neither are restarts on the same
+   number of ranks and levels.
+
+
 Constraints
 -----------
 
-**Same number of MPI ranks.** The restart is written as one file per rank,
-inside a folder named after the number of ranks (``nodes.0000001`` for one
-rank, ``nodes.0000002`` for two, see ``restarts/00025.00000/restore.000000/``).
-A restart written with N ranks can only be read with N ranks.
+**Ranks and levels.** The restart is written as one file per rank, inside a
+folder named after the number of ranks (``nodes.0000001`` for one rank,
+``nodes.0000002`` for two, see ``restarts/00025.00000/restore.000000/``). With
+the same number of ranks and the same ``max_nbr_levels``, PHARE reads it back
+as SAMRAI wrote it. Otherwise, see `Another number of ranks, or more levels`_.
 
 **Restart folder and diagnostics folder have different default names.** If you
 give no ``dir``, restarts go to ``phare_outputs`` and diagnostics go to
@@ -244,7 +314,7 @@ Common mistakes
 
 * ``ValueError: Restart mode not set, valid modes are ['conserve', 'overwrite']``
   — ``restart_options`` has no ``mode``. Add ``"mode": "conserve"``.
-* ``ValueError: invalid option (mod), valid options are ['dir', 'elapsed_timestamps', 'timestamps', 'mode', 'restart_time', 'keep_last']``
+* ``ValueError: invalid option (mod), valid options are ['dir', 'elapsed_timestamps', 'timestamps', 'mode', 'restart_time', 'keep_last', 'any_rank_count']``
   — a typo in a key name (here ``mod`` for ``mode``).
 * ``ValueError: PHARE restart file not found for time 30.0`` — there is no
   folder ``restarts/00030.00000``. Look at what is in ``dir``, or use
@@ -252,12 +322,16 @@ Common mistakes
 * ``ERROR: Simulation not restartable - variable mismatch`` then
   ``cells current([100]) ne previous([200])`` and
   ``ValueError: deserialized Restart simulation is incompatible with configured simulation parameters``
-  — the script changed ``cells`` (or ``dl`` or ``max_nbr_levels``). Use the
-  values of the run that wrote the restart.
-* ``RuntimeError: Unable to open file restarts/00025.00000/restore.000000/nodes.0000002/proc.0000000 (File accessibility) Unable to open file``
-  (together with an HDF5 ``No such file or directory`` message) — you started
-  with ``mpirun -n 2`` a restart written with one rank. Use the same number of
-  ranks as in the first run.
+  — the script changed ``cells`` (or ``dl``). Use the values of the run that
+  wrote the restart.
+* ``ValueError: max_nbr_levels (1) cannot be lower than the restarted run's (2)``
+  — the script has fewer levels than the run that wrote the restart (with
+  refinement boxes: fewer ``L*`` entries). Keep at least as many.
+* ``RestartRestorer: ... on level 1, patch ...: no written patch covers ...``
+  then ``ValueError: Error in Simulator.initialize(), see previous error`` —
+  a refinement box of the new script reaches outside the level written in the
+  restart. Keep the boxes of the written levels inside the written ones; boxes
+  of new levels only have to sit inside the level below, as usual.
 
 
 Next

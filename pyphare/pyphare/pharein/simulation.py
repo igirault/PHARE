@@ -477,6 +477,7 @@ def check_restart_options(**kwargs):
         "mode",
         "restart_time",  # number or "auto"
         "keep_last",  # delete obsolete
+        "any_rank_count",
     ]
 
     restart_options = kwargs.get("restart_options")
@@ -1247,7 +1248,7 @@ class Simulation:
 
     # ------------------------------------------------------------------------------
 
-    def is_restartable_compared_to(self, sim):
+    def is_restartable_compared_to(self, sim, any_rank_count=False):
         """
 
         :meta private:
@@ -1256,7 +1257,7 @@ class Simulation:
 
         from pyphare.pharein import restarts
 
-        return restarts.is_restartable_compared_to(self, sim)
+        return restarts.is_restartable_compared_to(self, sim, any_rank_count)
 
     # ------------------------------------------------------------------------------
 
