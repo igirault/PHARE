@@ -5,7 +5,6 @@
 #include "core/numerics/time_integrator_utils.hpp"
 #include "core/numerics/finite_volume_euler/finite_volume_euler.hpp"
 #include "core/numerics/constrained_transport/non_ideal_electric_field.hpp"
-#include "core/numerics/constrained_transport/upwind_constrained_transport.hpp"
 #include "core/numerics/primite_conservative_converter/to_primitive_converter.hpp"
 #include "core/numerics/primite_conservative_converter/to_conservative_converter.hpp"
 
@@ -84,42 +83,6 @@ ToPrimitiveTransformer(typename Model::amr_types::level_t&, Model&)
 
 
 
-template<typename Model, typename FVMethod>
-class FVMethodTransformer
-{
-    using GridLayout = Model::gridlayout_type;
-    using level_t    = Model::amr_types::level_t;
-    using core_type  = FVMethod;
-
-public:
-    using info_type = core_type::Info_t;
-
-    explicit FVMethodTransformer(level_t& level, auto& model, info_type const& info)
-        : level{level}
-        , model{model}
-        , info{info}
-    {
-    }
-
-
-    void operator()(auto& ct_state, auto& non_ideal_electric_state, auto& state, auto& fluxes)
-    {
-        auto& rm = *model.resourcesManager;
-        for (auto& patch : rm.enumerate(level, ct_state, non_ideal_electric_state, state, fluxes))
-        {
-            auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
-            core_type finite_volume_method{info, layout};
-            finite_volume_method(ct_state, non_ideal_electric_state, state, fluxes);
-        }
-    }
-
-    level_t& level;
-    Model& model;
-    info_type const& info;
-};
-
-
-
 template<typename Model>
 class FiniteVolumeEulerTransformer
 {
@@ -191,42 +154,6 @@ public:
 
 
 
-template<typename GridLayout, typename Model, template<typename> typename Reconstruction>
-class ConstrainedTransportTransformer
-{
-    using level_t   = Model::amr_types::level_t;
-    using core_type = core::UpwindConstrainedTransport<GridLayout, Reconstruction>;
-
-public:
-    using info_type = core_type::Info_t;
-
-    explicit ConstrainedTransportTransformer(level_t& level, auto& model, info_type const& info)
-        : level{level}
-        , model{model}
-        , info{info}
-    {
-    }
-
-    void operator()(auto& ct_state, auto& non_ideal_electric_state, auto& mhd_state)
-    {
-        auto& rm = *model.resourcesManager;
-        for (auto& patch : rm.enumerate(level, ct_state, non_ideal_electric_state, mhd_state))
-        {
-            auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
-            core_type constrained_transport_{info, layout};
-            constrained_transport_(ct_state, non_ideal_electric_state, mhd_state);
-        }
-    }
-
-
-    level_t& level;
-    Model& model;
-    info_type const info;
-};
-
-
-
-
 template<typename Model>
 class RKUtilsTransformer
 {
@@ -261,16 +188,9 @@ struct Dispatchers : FieldEvolverDispatchers<Model>
     using ToPrimitiveConverter_t    = ToPrimitiveTransformer<Model>;
     using ToConservativeConverter_t = ToConservativeTransformer<Model>;
 
-    template<typename FVMethodStrategy>
-    using FVMethod_t = FVMethodTransformer<Model, FVMethodStrategy>;
-
     using FiniteVolumeEuler_t = FiniteVolumeEulerTransformer<Model>;
 
     using NonIdealElectricField_t = NonIdealElectricFieldTransformer<Model>;
-
-    template<template<typename> typename Reconstruction>
-    using ConstrainedTransport_t
-        = ConstrainedTransportTransformer<GridLayout, Model, Reconstruction>;
 
     using RKUtils_t = RKUtilsTransformer<Model>;
 };

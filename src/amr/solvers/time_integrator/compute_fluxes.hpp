@@ -2,9 +2,9 @@
 #define PHARE_CORE_NUMERICS_TIME_INTEGRATOR_COMPUTE_FLUXES_HPP
 
 #include "amr/solvers/solver_mhd_field_evolvers.hpp"
+#include "amr/solvers/time_integrator/mhd_kernels.hpp"
 
 #include "core/models/options/mhd_options_def.hpp"
-#include "core/numerics/godunov_fluxes/godunov_fluxes.hpp"
 #include "core/numerics/godunov_fluxes/godunov_utils.hpp"
 #include "core/numerics/reconstructions/reconstruction_scheme.hpp"
 #include "core/numerics/constrained_transport/upwind_constrained_transport_utils.hpp"
@@ -87,10 +87,8 @@ public:
 
         core::Constexprifier{scheme_, riemann_}(
             [&]<MHDOpts::ReconstructionScheme scheme, MHDOpts::RiemannSolverType riemann>() {
-                using FVMethod_t = Dispatchers_t::template FVMethod_t<
-                    typename FVMethodStrategies::template strategy<scheme, riemann>>;
-                FVMethod_t{level, model, fVMethodInfo_}(ct_, non_ideal_electric_state_, state,
-                                                        fluxes);
+                GodunovKernel<MHDModel, scheme, riemann>::run(
+                    model, level, fVMethodInfo_, ct_, non_ideal_electric_state_, state, fluxes);
             });
         TimeSetter{level, model, newTime}(state.rho, state.V, state.P, state.J);
 
@@ -99,10 +97,8 @@ public:
         TimeSetter{level, model, newTime}(state.rho, state.V, state.P, state.rhoV, state.Etot);
 
         core::Constexprifier{scheme_}([&]<MHDOpts::ReconstructionScheme scheme>() {
-            using ConstrainedTransport_t = Dispatchers_t::template ConstrainedTransport_t<
-                core::ReconstructionOf<scheme>::template type>;
-            ConstrainedTransport_t{level, model, constrainedTransportInfo_}(
-                ct_, non_ideal_electric_state_, state);
+            UpwindCTKernel<MHDModel, scheme>::run(model, level, constrainedTransportInfo_, ct_,
+                                                  non_ideal_electric_state_, state);
         });
 
         bc.fillElectricGhosts(state.E, level, newTime);

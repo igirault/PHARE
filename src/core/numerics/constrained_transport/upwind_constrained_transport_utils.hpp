@@ -6,11 +6,13 @@
 #include "core/data/grid/gridlayoutdefs.hpp"
 #include "core/models/quantities/mhd_quantities.hpp"
 #include "core/data/vecfield/vecfield_component.hpp"
+#include "core/numerics/ohm/ohm.hpp"
 
 #include <stdexcept>
 
 namespace PHARE::core
 {
+using UpwindConstrainedTransportInfo = OhmInfo;
 
 template<typename VecField>
 class UpwindConstrainedTransportState

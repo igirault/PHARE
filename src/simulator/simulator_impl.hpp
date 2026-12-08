@@ -10,6 +10,7 @@
 #include "amr/messengers/mhd_hybrid_messenger_maker_impl.hpp"
 #include "amr/messengers/mhd_messenger_maker_impl.hpp"
 #include "amr/tagging/tagger_factory_impl.hpp"
+#include "amr/solvers/time_integrator/mhd_kernels_all.hpp"
 
 #include "diagnostic/diagnostics_impl.hpp"
 #include "restarts/restarts_impl.hpp"

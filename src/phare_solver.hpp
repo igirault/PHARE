@@ -4,9 +4,9 @@
 
 #include "phare_mpi.hpp" // IWYU pragma: keep
 #include "phare_amr.hpp"
+#include "phare_mhd_model.hpp"
 
 #include "amr/multiphysics_integrator.hpp"
-#include "amr/physical_models/mhd_model.hpp"
 #include "amr/messengers/messenger_factory.hpp"
 #include "amr/physical_models/hybrid_model.hpp"
 #include "amr/physical_models/physical_model.hpp"
@@ -68,9 +68,8 @@ struct MHDStack<opts, CoreTypes, false>
 template<auto opts, typename CoreTypes>
 struct MHDStack<opts, CoreTypes, true>
 {
-    using GridLayout_t = CoreTypes::MHD::GridLayout_t;
-    using Model_t = MHDModel<GridLayout_t, typename CoreTypes::MHD::VecField_t, amr::SAMRAI_Types,
-                             typename CoreTypes::MHD::Grid_t>;
+    using GridLayout_t       = CoreTypes::MHD::GridLayout_t;
+    using Model_t            = MHDModelOf<typename CoreTypes::MHD>;
     using LevelInitializer_t = MHDLevelInitializer<Model_t>;
 };
 

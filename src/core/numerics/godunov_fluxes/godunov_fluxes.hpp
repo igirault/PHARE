@@ -52,17 +52,6 @@ auto getGrow(int const nghosts)
     return p;
 }
 
-struct GodunovInfo
-{
-    double const gamma;
-
-    GodunovInfo static FROM(initializer::PHAREDict const& dict)
-    {
-        return {dict["heat_capacity_ratio"].template to<double>()};
-    }
-};
-
-
 template<typename GridLayout, template<typename> typename Reconstruction, typename RiemannSolver,
          typename Equations>
 class Godunov
