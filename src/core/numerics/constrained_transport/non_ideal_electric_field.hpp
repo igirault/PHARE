@@ -4,9 +4,12 @@
 #include "core/def.hpp"
 #include "core/numerics/ohm/ohm.hpp"
 #include "core/numerics/differential_operators.hpp"
+#include "core/numerics/constrained_transport/hall_cutoff.hpp"
 #include "core/data/grid/gridlayoutdefs.hpp"
 #include "core/data/field/zero_field.hpp"
 #include "core/utilities/index/index.hpp"
+#include "core/utilities/scratch.hpp"
+#include "core/data/ndarray/ndarray_vector.hpp"
 #include "core/models/quantities/mhd_quantities.hpp"
 #include "core/data/vecfield/vecfield_component.hpp"
 
@@ -52,9 +55,11 @@ class NonIdealElectricField : public NonIdealInfo
 public:
     using Info_t = Super;
 
-    NonIdealElectricField(NonIdealInfo const& info, GridLayout const& layout)
+    NonIdealElectricField(NonIdealInfo const& info, GridLayout const& layout,
+                          HallCutoff<dimension> const& cutoff = {})
         : Super{info}
         , layout_{layout}
+        , cutoff_{cutoff}
     {
     }
 
@@ -97,10 +102,14 @@ public:
             }
 
             if (isHall())
-                layout_.evalOnBox(Ec, [&](auto&... args) {
-                    MeshIndex<dimension> const idx{args...};
-                    Ec(idx) += hall_<component>(J, B1, B0, rho, idx);
-                });
+                switch (cutoff_.coverage(layout_, Ec))
+                {
+                    case HallCoverage::none: break;
+                    case HallCoverage::all: hall_loop_<component, false>(Ec, J, B1, B0, rho); break;
+                    case HallCoverage::partial:
+                        hall_loop_<component, true>(Ec, J, B1, B0, rho);
+                        break;
+                }
         });
     }
 
@@ -139,60 +148,86 @@ private:
         });
     }
 
-    template<auto srcJ, auto face, typename JField, typename B1Field, typename B0Field,
-             typename RhoField>
-    struct FaceProduct
-    {
-        using type                      = double;
-        constexpr static auto dimension = GridLayout::dimension;
-
-        NO_DISCARD double operator()(MeshIndex<dimension> const& p) const
-        {
-            return GridLayout::template project<srcJ, face>(j, p) * (b1(p) + b0(p))
-                   / GridLayout::template project<MHDQuantity::Scalar::rho, face>(rho, p);
-        }
-
-        JField const& j;
-        B1Field const& b1;
-        B0Field const& b0;
-        RhoField const& rho;
-    };
-
-    template<auto dst, auto srcJ, auto face>
-    static double pair_(auto const& Ja, auto const& B1b, auto const& B0b, auto const& rho,
-                        MeshIndex<dimension> idx)
-    {
-        FaceProduct<srcJ, face, std::decay_t<decltype(Ja)>, std::decay_t<decltype(B1b)>,
-                    std::decay_t<decltype(B0b)>, std::decay_t<decltype(rho)>> const product{
-            Ja, B1b, B0b, rho};
-        return core::project<GridLayout::centering(face), GridLayout::centering(dst)>(product, idx);
-    }
-
-    template<auto component>
-    double hall_(auto const& J, auto const& B1, auto const& B0, auto const& rho,
-                 MeshIndex<dimension> idx) const
+    template<auto component, bool masked>
+    void hall_loop_(auto& Ec, auto const& J, auto const& B1, auto const& B0, auto const& rho) const
     {
         using Scalar = MHDQuantity::Scalar;
+        using enum Component;
 
-        auto const& Jx     = J(Component::X);
-        auto const& Jy     = J(Component::Y);
-        auto const& Jz     = J(Component::Z);
-        auto const& B1x    = B1(Component::X);
-        auto const& B1y    = B1(Component::Y);
-        auto const& B1z    = B1(Component::Z);
-        decltype(auto) B0x = B0(Component::X);
-        decltype(auto) B0y = B0(Component::Y);
-        decltype(auto) B0z = B0(Component::Z);
+        auto const loop = [&]<auto dst, auto srcA, auto faceA, auto srcB, auto faceB>(
+                              auto const& Ja, auto const& B1a, auto const& B0a, auto const& Jb,
+                              auto const& B1b, auto const& B0b) {
+            Scratch<double> bufferA{B1a.size()}, bufferB{B1b.size()};
+            auto const a = face_products_<dst, srcA, faceA>(Ec, Ja, B1a, B0a, rho, bufferA);
+            auto const b = face_products_<dst, srcB, faceB>(Ec, Jb, B1b, B0b, rho, bufferB);
 
-        if constexpr (component == Component::X)
-            return pair_<Scalar::Ex, Scalar::Jy, Scalar::Bz>(Jy, B1z, B0z, rho, idx)
-                   - pair_<Scalar::Ex, Scalar::Jz, Scalar::By>(Jz, B1y, B0y, rho, idx);
-        else if constexpr (component == Component::Y)
-            return pair_<Scalar::Ey, Scalar::Jz, Scalar::Bx>(Jz, B1x, B0x, rho, idx)
-                   - pair_<Scalar::Ey, Scalar::Jx, Scalar::Bz>(Jx, B1z, B0z, rho, idx);
+            layout_.evalOnSpans(Ec, [&](MeshIndex<dimension> const& first, std::uint32_t const n) {
+                double* ec   = &Ec(first);
+                auto const p = GridLayout::template projectLine<faceA, dst>(a, first);
+                auto const q = GridLayout::template projectLine<faceB, dst>(b, first);
+
+                if constexpr (masked)
+                {
+                    auto const f = cutoff_.line(layout_, Ec, first);
+                    PHARE_VECTORIZE_IVDEP
+                    for (std::uint32_t k = 0; k < n; ++k)
+                        ec[k] += f(k) * (p(k) - q(k));
+                }
+                else
+                {
+                    PHARE_VECTORIZE_IVDEP
+                    for (std::uint32_t k = 0; k < n; ++k)
+                        ec[k] += p(k) - q(k);
+                }
+            });
+        };
+
+        if constexpr (component == X)
+            loop.template operator()<Scalar::Ex, Scalar::Jy, Scalar::Bz, Scalar::Jz, Scalar::By>(
+                J(Y), B1(Z), B0(Z), J(Z), B1(Y), B0(Y));
+        else if constexpr (component == Y)
+            loop.template operator()<Scalar::Ey, Scalar::Jz, Scalar::Bx, Scalar::Jx, Scalar::Bz>(
+                J(Z), B1(X), B0(X), J(X), B1(Z), B0(Z));
         else
-            return pair_<Scalar::Ez, Scalar::Jx, Scalar::By>(Jx, B1y, B0y, rho, idx)
-                   - pair_<Scalar::Ez, Scalar::Jy, Scalar::Bx>(Jy, B1x, B0x, rho, idx);
+            loop.template operator()<Scalar::Ez, Scalar::Jx, Scalar::By, Scalar::Jy, Scalar::Bx>(
+                J(X), B1(Y), B0(Y), J(Y), B1(X), B0(X));
+    }
+
+    template<auto dst, auto srcJ, auto face>
+    auto face_products_(auto const& Ec, auto const& Js, auto const& B1s, auto const& B0s,
+                        auto const& rho, Scratch<double>& buffer) const
+    {
+        constexpr auto outer
+            = recenteringStencil<GridLayout::centering(face), GridLayout::centering(dst)>();
+
+        auto faces = layout_.domainBoxFor(Ec);
+        for (std::size_t d = 0; d < dimension; ++d)
+        {
+            int lower = 0, upper = 0;
+            for (auto const& wp : outer)
+            {
+                lower = std::min(lower, wp.indexes[d]);
+                upper = std::max(upper, wp.indexes[d]);
+            }
+            faces.lower[d] -= static_cast<std::uint32_t>(-lower);
+            faces.upper[d] += static_cast<std::uint32_t>(upper);
+        }
+
+        NdArrayView<dimension, double> product{buffer.data(), B1s.shape()};
+        GridLayout::evalOnSpans(
+            faces, [&](MeshIndex<dimension> const& first, std::uint32_t const n) {
+                double* pr       = &product(first);
+                auto const j     = GridLayout::template projectLine<srcJ, face>(Js, first);
+                double const* b1 = &B1s(first);
+                auto const b0    = field_line(B0s, first);
+                auto const r
+                    = GridLayout::template projectLine<MHDQuantity::Scalar::rho, face>(rho, first);
+
+                PHARE_VECTORIZE_IVDEP
+                for (std::uint32_t k = 0; k < n; ++k)
+                    pr[k] = j(k) * (b1[k] + b0[k]) / r(k);
+            });
+        return product;
     }
 
     // the hyper-resistive coefficient on the line from `first`, as coef(k);
@@ -235,6 +270,7 @@ private:
     }
 
     GridLayout layout_;
+    HallCutoff<dimension> cutoff_;
 };
 
 } // namespace PHARE::core

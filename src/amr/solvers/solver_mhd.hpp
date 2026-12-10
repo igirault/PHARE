@@ -13,6 +13,7 @@
 #include "core/inner_boundary/inner_boundary_defs.hpp"
 #include "core/logger.hpp"
 #include "core/models/quantities/mhd_quantities.hpp"
+#include "core/numerics/constrained_transport/hall_cutoff.hpp"
 #include "core/numerics/godunov_fluxes/godunov_utils.hpp"
 #include "core/numerics/ohm/ohm.hpp"
 #include "core/numerics/primite_conservative_converter/positivity_floors.hpp"
@@ -472,8 +473,13 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
         return ((floor > 0.) & (value < floor)) ? floor : value;
     };
 
-    auto scanPatch = [&](GridLayout const& layout, auto const& evolvedAt) {
+    auto const fullHall
+        = [](auto const&) { return [](std::uint32_t) PHARE_LAMBDA_ALWAYS_INLINE { return 1.; }; };
+
+    auto scanPatch = [&](GridLayout const& layout, auto const& evolvedAt,
+                         double const whistlerWeight, auto const& hallAt) {
         auto const meshSize = layout.meshSize();
+        auto const invCflWhistlerPatch = invCflWhistler * whistlerWeight;
 
         double invdx2 = 0;
         for (std::size_t d = 0; d < dimension; ++d)
@@ -509,6 +515,7 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
                     B0(core::Component::Z), first);
                 double const *pr = at(rho), *pvx = at(rhoVx), *pvy = at(rhoVy), *pvz = at(rhoVz),
                              *pE = at(Etot1);
+                auto const hall  = hallAt(first);
 
                 PHARE_VECTORIZE_IVDEP
                 for (std::uint32_t k = 0; k < n; ++k)
@@ -554,8 +561,8 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
                                            ? nu_ * dxMin * dxMin * (std::sqrt(BdotB) / r + 1.0)
                                            : nu_;
                     auto const invDt = invDtHyperbolic * invCflHyperbolic
-                                       + invDtWhistler * invCflWhistler + invDtDiffusive
-                                       + (nu_ > 0 ? kappa * hyperSymbol : 0.0);
+                                       + invDtWhistler * hall(k) * invCflWhistlerPatch
+                                       + invDtDiffusive + (nu_ > 0 ? kappa * hyperSymbol : 0.0);
                     invDtl[k]
                         = ((P >= 0) & (r > 0)) ? invDt : std::numeric_limits<double>::quiet_NaN();
                 }
@@ -615,22 +622,42 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
     auto& rm = *mhdModel.resourcesManager;
     if (mhdModel.hasInnerBoundary())
     {
-        auto& ibm = *mhdModel.innerBoundaryManager;
+        auto& ibm          = *mhdModel.innerBoundaryManager;
+        auto const& cutoff = ibm.hallCutoff();
         for (auto& patch : rm.enumerate(level, rho, rhoV, B1, Etot1, external, ibm))
         {
+            auto const layout      = amr::layoutFromPatch<GridLayout>(*patch);
             auto const& cellStatus = ibm.getMeshData().cellStatusField();
-            scanPatch(amr::layoutFromPatch<GridLayout>(*patch), [&](auto const& first) {
+            auto const evolvedAt   = [&](auto const& first) {
                 double const* status = &cellStatus(first);
                 return [status](std::uint32_t const k) {
                     return status[k] != core::toDouble(core::ElemStatus::Inactive);
                 };
-            });
+            };
+            if (!isHall_)
+            {
+                scanPatch(layout, evolvedAt, 1., fullHall);
+                continue;
+            }
+            double diagonal2 = 0.;
+            for (auto const dx : layout.meshSize())
+                diagonal2 += dx * dx;
+            auto const outward  = 0.5 * std::sqrt(diagonal2);
+            auto const coverage = cutoff.coverage(layout, rho, outward);
+            if (coverage == core::HallCoverage::partial)
+                scanPatch(layout, evolvedAt, 1., [&](auto const& first) {
+                    return cutoff.line(layout, rho, first, outward);
+                });
+            else
+                scanPatch(layout, evolvedAt, coverage == core::HallCoverage::none ? 0. : 1.,
+                          fullHall);
         }
     }
     else
     {
         for (auto& patch : rm.enumerate(level, rho, rhoV, B1, Etot1, external))
-            scanPatch(amr::layoutFromPatch<GridLayout>(*patch), core::UpdateAllCells{});
+            scanPatch(amr::layoutFromPatch<GridLayout>(*patch), core::UpdateAllCells{}, 1.,
+                      fullHall);
     }
 
     if (nonFiniteCellLogged)

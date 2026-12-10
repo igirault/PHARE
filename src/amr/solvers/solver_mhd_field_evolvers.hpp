@@ -224,13 +224,15 @@ public:
 
     void operator()(auto& non_ideal_electric_state, auto& mhd_state)
     {
-        auto& rm = *model.resourcesManager;
+        auto const cutoff = model.hasInnerBoundary() ? model.innerBoundaryManager->hallCutoff()
+                                                     : core::HallCutoff<GridLayout::dimension>{};
+        auto& rm          = *model.resourcesManager;
         for (auto& patch : rm.enumerate(level, non_ideal_electric_state, mhd_state,
                                         model.externalFieldManager.state()))
         {
             auto const layout = amr::layoutFromPatch<GridLayout>(*patch);
             model.externalFieldManager.state().visitB0([&](auto const& B0) {
-                core_type{info, layout}(non_ideal_electric_state, mhd_state, B0);
+                core_type{info, layout, cutoff}(non_ideal_electric_state, mhd_state, B0);
             });
         }
     }
