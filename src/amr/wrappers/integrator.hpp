@@ -5,6 +5,9 @@
 
 #include "phare_mpi.hpp" // IWYU pragma: keep
 #include "mpi/mpi_utils.hpp"
+#include "amr/amr_constants.hpp"
+#include "amr/tagging/inner_boundary_tag_cap.hpp"
+#include "amr/wrappers/inner_boundary_box_cut.hpp"
 
 
 #include <SAMRAI/mesh/BalanceUtilities.h>
@@ -25,6 +28,7 @@
 #include <SAMRAI/tbox/MemoryDatabase.h>
 
 #include <limits>
+#include <optional>
 #include <stdexcept>
 
 
@@ -86,7 +90,8 @@ public:
                std::shared_ptr<SAMRAI::algs::TimeRefinementLevelStrategy> timeRefLevelStrategy,
                std::shared_ptr<SAMRAI::mesh::StandardTagAndInitStrategy> tagAndInitStrategy,
                std::shared_ptr<SAMRAI::mesh::CascadePartitioner> loadBalancer, //
-               double endTime, amr::LoadBalancerDetails const& lb_info, int loadBalancerPatchId);
+               double endTime, amr::LoadBalancerDetails const& lb_info, int loadBalancerPatchId,
+               std::optional<InnerBoundaryCap<dimension>> ibCap = std::nullopt);
 
 private:
     amr::LoadBalancerDetails const lb_info_;
@@ -156,7 +161,8 @@ Integrator<_dimension>::Integrator(
     std::shared_ptr<SAMRAI::algs::TimeRefinementLevelStrategy> timeRefLevelStrategy,
     std::shared_ptr<SAMRAI::mesh::StandardTagAndInitStrategy> tagAndInitStrategy,
     std::shared_ptr<SAMRAI::mesh::CascadePartitioner> loadBalancer, double endTime,
-    amr::LoadBalancerDetails const& lb_info, int loadBalancerPatchId)
+    amr::LoadBalancerDetails const& lb_info, int loadBalancerPatchId,
+    std::optional<InnerBoundaryCap<dimension>> ibCap)
     : lb_info_{lb_info}
     , is_tagging_refinement{_is_tagging_refinement(dict)}
     , is_hybrid_coarsest{_is_hybrid_coarsest(dict)}
@@ -188,11 +194,20 @@ Integrator<_dimension>::Integrator(
         }
 
         if (clustering_type == "tile")
+        {
+            std::shared_ptr<SAMRAI::tbox::Database> tileDB
+                = std::make_shared<SAMRAI::tbox::MemoryDatabase>("Tiledb");
+            tileDB->putIntegerVector("tile_size", std::vector<int>(dimension, TILE_SIZE));
             return std::make_shared<SAMRAI::mesh::TileClustering>(
-                SAMRAI::tbox::Dimension{dimension});
+                SAMRAI::tbox::Dimension{dimension}, tileDB);
+        }
 
         throw std::runtime_error(std::string{"Unknown clustering type "} + clustering_type);
     }();
+
+    if (ibCap)
+        clustering = std::make_shared<InnerBoundaryBoxCut<dimension>>(std::move(clustering),
+                                                                      std::move(*ibCap));
 
     auto gridding = std::make_shared<SAMRAI::mesh::GriddingAlgorithm>(
         hierarchy, "GriddingAlgorithm", std::shared_ptr<SAMRAI::tbox::Database>{}, standardTag,

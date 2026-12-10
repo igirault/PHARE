@@ -15,6 +15,8 @@
 #include "amr/wrappers/integrator.hpp"
 #include "amr/messengers/refinement_config.hpp"
 #include "amr/tagging/tagger_factory.hpp"
+#include "amr/tagging/inner_boundary_tag_cap.hpp"
+#include "core/inner_boundary/inner_boundary_factory.hpp"
 #include "amr/messengers/messenger_factory.hpp"
 #include "amr/load_balancing/load_balancer_details.hpp"
 #include "amr/load_balancing/load_balancer_manager.hpp"
@@ -26,7 +28,10 @@
 #include "restarts/restarts.hpp"
 #include "simulator/simulator_def.hpp"
 
+#include <cmath>
 #include <cstdio>
+#include <memory>
+#include <optional>
 #include <stdexcept>
 #include <vector>
 #include <string>
@@ -119,6 +124,9 @@ protected:
 
 private:
     auto find_model(std::string name);
+
+    std::optional<amr::InnerBoundaryCap<dimension>>
+    innerBoundaryCap_(initializer::PHAREDict const& dict) const;
 
     std::unique_ptr<std::ofstream> static log_file()
     {
@@ -295,7 +303,8 @@ void Simulator<opts>::finalize_init(initializer::PHAREDict const& dict)
     multiphysInteg_->setLoadBalancerManager(std::move(lbm_));
 
     integrator_ = std::make_unique<Integrator>(dict, hierarchy_, multiphysInteg_, multiphysInteg_,
-                                               loadBalancer, finalTime_, lb_info, lbm_id);
+                                               loadBalancer, finalTime_, lb_info, lbm_id,
+                                               innerBoundaryCap_(dict));
     timeStamper = core::TimeStamperFactory::create(dict["simulation"]);
 
     startTime_   = integrator_->currentTime();
@@ -352,6 +361,33 @@ void Simulator<opts>::hybrid_init(initializer::PHAREDict const& dict)
 
 
 template<auto opts>
+std::optional<amr::InnerBoundaryCap<Simulator<opts>::dimension>>
+Simulator<opts>::innerBoundaryCap_(initializer::PHAREDict const& dict) const
+{
+    auto const& simulation = dict["simulation"];
+    if (!simulation.contains("inner_boundary")
+        || !simulation["inner_boundary"].contains("max_level"))
+        return std::nullopt;
+
+    if constexpr (has_mhd_v<opts>)
+    {
+        using MHDGridLayout = PHARETypes::MHD::Model_t::gridlayout_type;
+        auto const block
+            = static_cast<int>(std::ceil(MHDGridLayout::options.field_ghost_width / 2.));
+        auto const margin = block + 1;
+
+        return amr::InnerBoundaryCap<dimension>{
+            simulation["inner_boundary"]["max_level"].template to<int>(),
+            simulation["AMR"]["tag_buffer"].template to<int>(), margin, block,
+            std::shared_ptr<core::InnerBoundaryGeometry<dimension> const>{
+                core::InnerBoundaryFactory<dimension>::create(simulation)}};
+    }
+    else
+        return std::nullopt;
+}
+
+
+template<auto opts>
 void Simulator<opts>::mhd_init(initializer::PHAREDict const& dict)
 {
     using MHDModel  = PHARETypes::MHD::Model_t;
@@ -377,6 +413,9 @@ void Simulator<opts>::mhd_init(initializer::PHAREDict const& dict)
         {
             auto mhdTagger_ = amr::TaggerFactory<MHDModel>::make(
                 dict["simulation"]["AMR"]["refinement"]["tagging"]);
+            if (auto cap = innerBoundaryCap_(dict))
+                dynamic_cast<amr::ConcreteTagger<MHDModel>&>(*mhdTagger_)
+                    .capInnerBoundary(std::move(*cap));
             multiphysInteg_->registerTagger(0, maxMHDLevel_ - 1, std::move(mhdTagger_));
         }
     }
