@@ -89,12 +89,12 @@ namespace amr
 
             resourcesManager_->registerResources(syncRho_);
             resourcesManager_->registerResources(syncRhoV_);
-            resourcesManager_->registerResources(syncEtot1_);
+            resourcesManager_->registerResources(syncP_);
             resourcesManager_->registerResources(syncActive_);
 
             conservedSynchronizers_.add(syncRho_.name(), conservativeCellCoarseningOp_, "rho");
             conservedSynchronizers_.add(syncRhoV_.name(), conservativeVecCellCoarseningOp_, "rhoV");
-            conservedSynchronizers_.add(syncEtot1_.name(), conservativeCellCoarseningOp_, "Etot1");
+            conservedSynchronizers_.add(syncP_.name(), conservativeCellCoarseningOp_, "P");
             activeSynchronizers_.add(syncActive_.name(), conservativeCellCoarseningOp_, "active");
 
             // also magnetic fluxes ? or should we use static refiners instead ?
@@ -113,7 +113,7 @@ namespace amr
 
             resourcesManager_->allocate(syncRho_, patch, allocateTime);
             resourcesManager_->allocate(syncRhoV_, patch, allocateTime);
-            resourcesManager_->allocate(syncEtot1_, patch, allocateTime);
+            resourcesManager_->allocate(syncP_, patch, allocateTime);
             resourcesManager_->allocate(syncActive_, patch, allocateTime);
         }
 
@@ -395,12 +395,13 @@ namespace amr
             double constexpr notCovered = -1.;
 
             for (auto& patch :
-                 rm.enumerate(fineLevel, state, syncRho_, syncRhoV_, syncEtot1_, syncActive_))
+                 rm.enumerate(fineLevel, state, syncRho_, syncRhoV_, syncP_, syncActive_))
             {
                 auto const layout = layoutFromPatch<GridLayoutT>(*patch);
                 syncRho_.copyData(state.rho);
                 syncRhoV_.copyData(state.rhoV);
-                syncEtot1_.copyData(state.Etot1);
+                core::ToPrimitiveConverter<GridLayoutT>{layout}.eosEtot1ToPOnGhostBox(
+                    mhdModel.gamma_, state.rho, state.rhoV, state.B1, state.Etot1, syncP_);
                 layout.evalOnGhostBox(syncActive_,
                                       [&](auto&... args) { syncActive_(args...) = 1.; });
             }
@@ -409,7 +410,7 @@ namespace amr
             {
                 auto& ibm = *mhdModel.innerBoundaryManager;
                 for (auto& patch :
-                     rm.enumerate(fineLevel, syncRho_, syncRhoV_, syncEtot1_, syncActive_, ibm))
+                     rm.enumerate(fineLevel, syncRho_, syncRhoV_, syncP_, syncActive_, ibm))
                 {
                     auto const layout      = layoutFromPatch<GridLayoutT>(*patch);
                     auto const& cellStatus = ibm.getMeshData().cellStatusField();
@@ -418,7 +419,7 @@ namespace amr
                             return;
                         syncActive_(args...) = 0.;
                         syncRho_(args...)    = 0.;
-                        syncEtot1_(args...)  = 0.;
+                        syncP_(args...)      = 0.;
                         for (auto const c :
                              {core::Component::X, core::Component::Y, core::Component::Z})
                             syncRhoV_(c)(args...) = 0.;
@@ -442,18 +443,31 @@ namespace amr
                     auto const fraction = syncActive_(idx);
                     if (fraction <= 0. or !coarseEvolved(idx))
                         return;
-                    state.rho(idx)   = syncRho_(idx) / fraction;
-                    state.Etot1(idx) = syncEtot1_(idx) / fraction;
+                    state.rho(idx) = syncRho_(idx) / fraction;
                     for (auto const c :
                          {core::Component::X, core::Component::Y, core::Component::Z})
                         state.rhoV(c)(idx) = syncRhoV_(c)(idx) / fraction;
+                    auto const [vx, vy, vz] = core::rhoVToV(
+                        state.rho(idx), state.rhoV(core::Component::X)(idx),
+                        state.rhoV(core::Component::Y)(idx), state.rhoV(core::Component::Z)(idx));
+                    auto const b1x = GridLayoutT::template project<core::MHDQuantity::Scalar::Bx,
+                                                                   core::MHDQuantity::Scalar::rho>(
+                        state.B1(core::Component::X), idx);
+                    auto const b1y = GridLayoutT::template project<core::MHDQuantity::Scalar::By,
+                                                                   core::MHDQuantity::Scalar::rho>(
+                        state.B1(core::Component::Y), idx);
+                    auto const b1z = GridLayoutT::template project<core::MHDQuantity::Scalar::Bz,
+                                                                   core::MHDQuantity::Scalar::rho>(
+                        state.B1(core::Component::Z), idx);
+                    state.Etot1(idx) = core::eosPToEtot1(mhdModel.gamma_, state.rho(idx), vx, vy,
+                                                         vz, b1x, b1y, b1z, syncP_(idx) / fraction);
                 });
             };
 
             if (hasBody)
             {
                 auto& ibm = *mhdModel.innerBoundaryManager;
-                for (auto& patch : rm.enumerate(coarseLevel, state, syncRho_, syncRhoV_, syncEtot1_,
+                for (auto& patch : rm.enumerate(coarseLevel, state, syncRho_, syncRhoV_, syncP_,
                                                 syncActive_, ibm))
                 {
                     auto const& cellStatus = ibm.getMeshData().cellStatusField();
@@ -463,7 +477,7 @@ namespace amr
             }
             else
                 for (auto& patch :
-                     rm.enumerate(coarseLevel, state, syncRho_, syncRhoV_, syncEtot1_, syncActive_))
+                     rm.enumerate(coarseLevel, state, syncRho_, syncRhoV_, syncP_, syncActive_))
                     copyCovered(layoutFromPatch<GridLayoutT>(*patch),
                                 [](auto const&) { return true; });
 
@@ -925,7 +939,7 @@ namespace amr
 
         FieldT syncRho_{stratName + "syncRho", core::MHDQuantity::Scalar::rho};
         VecFieldT syncRhoV_{stratName + "syncRhoV", core::MHDQuantity::Vector::rhoV};
-        FieldT syncEtot1_{stratName + "syncEtot1", core::MHDQuantity::Scalar::Etot1};
+        FieldT syncP_{stratName + "syncP", core::MHDQuantity::Scalar::P};
         FieldT syncActive_{stratName + "syncActive", core::MHDQuantity::Scalar::rho};
         hierarchy_ptr hierarchy_;
 
