@@ -185,12 +185,8 @@ private:
     static auto evolvedCells_(auto const& ibm)
     {
         return [&cellStatus = ibm.getMeshData().cellStatusField()](auto const& first) {
-            double const* status  = &cellStatus(first);
-            double const ghost    = core::toDouble(core::ElemStatus::Ghost);
-            double const inactive = core::toDouble(core::ElemStatus::Inactive);
-            return [status, ghost, inactive](std::uint32_t const k) {
-                return (status[k] != ghost) & (status[k] != inactive);
-            };
+            double const* status = &cellStatus(first);
+            return [status](std::uint32_t const k) { return core::isEvolved(status[k]); };
         };
     }
 

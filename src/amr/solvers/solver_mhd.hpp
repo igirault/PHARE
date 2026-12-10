@@ -476,17 +476,57 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
     auto const fullHall
         = [](auto const&) { return [](std::uint32_t) PHARE_LAMBDA_ALWAYS_INLINE { return 1.; }; };
 
-    auto scanPatch = [&](GridLayout const& layout, auto const& evolvedAt,
-                         double const whistlerWeight, auto const& hallAt) {
+    auto const patchConstants = [&](GridLayout const& layout) {
         auto const meshSize = layout.meshSize();
-        auto const invCflWhistlerPatch = invCflWhistler * whistlerWeight;
-
-        double invdx2 = 0;
+        double invdx2       = 0;
         for (std::size_t d = 0; d < dimension; ++d)
             invdx2 += 1.0 / (meshSize[d] * meshSize[d]);
-        auto const invDtDiffusive = 4.0 * eta_ * invdx2 / cflDiffusive;
-        auto const hyperSymbol    = 4.0 * invdx2 * 4.0 * invdx2 / cflHyperResistive;
-        auto const dxMin          = *std::min_element(meshSize.begin(), meshSize.end());
+        return std::tuple{meshSize, 4.0 * eta_ * invdx2 / cflDiffusive,
+                          4.0 * invdx2 * 4.0 * invdx2 / cflHyperResistive,
+                          *std::min_element(meshSize.begin(), meshSize.end())};
+    };
+
+    auto logNonFinite = [&](GridLayout const& layout, auto const& B0,
+                            core::MeshIndex<dimension> const& index) {
+        if (nonFiniteCellLogged)
+            return;
+        auto const r = rho(index);
+        auto const b1x
+            = GridLayout::template project<Scalar::Bx, Scalar::rho>(B1(core::Component::X), index);
+        auto const b1y
+            = GridLayout::template project<Scalar::By, Scalar::rho>(B1(core::Component::Y), index);
+        auto const b1z
+            = GridLayout::template project<Scalar::Bz, Scalar::rho>(B1(core::Component::Z), index);
+        auto const bx = b1x
+                        + GridLayout::template project<Scalar::Bx, Scalar::rho>(
+                            B0(core::Component::X), index);
+        auto const by = b1y
+                        + GridLayout::template project<Scalar::By, Scalar::rho>(
+                            B0(core::Component::Y), index);
+        auto const bz = b1z
+                        + GridLayout::template project<Scalar::Bz, Scalar::rho>(
+                            B0(core::Component::Z), index);
+        auto const P = core::eosEtot1ToP(
+            gamma_, r, rhoV(core::Component::X)(index) / r, rhoV(core::Component::Y)(index) / r,
+            rhoV(core::Component::Z)(index) / r, b1x, b1y, b1z, Etot1(index));
+        core::Point<std::uint32_t, dimension> local;
+        for (std::size_t d = 0; d < dimension; ++d)
+            local[d] = static_cast<std::uint32_t>(index[d]);
+        auto const position = layout.fieldNodeCoordinates(rho, layout.localToAMR(local));
+        std::stringstream ss;
+        ss << "non-finite wave speed on level " << level.getLevelNumber() << ": cell at (";
+        for (std::size_t d = 0; d < dimension; ++d)
+            ss << (d ? ", " : "") << position[d];
+        ss << "): rho = " << r << ", P = " << P
+           << ", |B| = " << std::sqrt(bx * bx + by * by + bz * bz);
+        PHARE_LOG_ERROR(ss.str());
+        nonFiniteCellLogged = true;
+    };
+
+    auto scanPatch = [&](GridLayout const& layout, auto const& evolvedAt,
+                         double const whistlerWeight, auto const& hallAt) {
+        auto const [meshSize, invDtDiffusive, hyperSymbol, dxMin] = patchConstants(layout);
+        auto const invCflWhistlerPatch                            = invCflWhistler * whistlerWeight;
 
         auto const& rhoVx = rhoV(core::Component::X);
         auto const& rhoVy = rhoV(core::Component::Y);
@@ -573,49 +613,158 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
                         continue;
                     if (!std::isfinite(invDtl[k]))
                     {
-                        if (!nonFiniteCellLogged)
-                        {
-                            auto index = first;
-                            index[dimension - 1] += k;
-                            auto const r = rho(index);
-                            auto const b1x
-                                = GridLayout::template project<Scalar::Bx, Scalar::rho>(B1x, index);
-                            auto const b1y
-                                = GridLayout::template project<Scalar::By, Scalar::rho>(B1y, index);
-                            auto const b1z
-                                = GridLayout::template project<Scalar::Bz, Scalar::rho>(B1z, index);
-                            auto const bx = b1x
-                                            + GridLayout::template project<Scalar::Bx, Scalar::rho>(
-                                                B0(core::Component::X), index);
-                            auto const by = b1y
-                                            + GridLayout::template project<Scalar::By, Scalar::rho>(
-                                                B0(core::Component::Y), index);
-                            auto const bz = b1z
-                                            + GridLayout::template project<Scalar::Bz, Scalar::rho>(
-                                                B0(core::Component::Z), index);
-                            auto const P
-                                = core::eosEtot1ToP(gamma_, r, rhoVx(index) / r, rhoVy(index) / r,
-                                                    rhoVz(index) / r, b1x, b1y, b1z, Etot1(index));
-                            core::Point<std::uint32_t, dimension> local;
-                            for (std::size_t d = 0; d < dimension; ++d)
-                                local[d] = static_cast<std::uint32_t>(index[d]);
-                            auto const position
-                                = layout.fieldNodeCoordinates(rho, layout.localToAMR(local));
-                            std::stringstream ss;
-                            ss << "non-finite wave speed on level " << level.getLevelNumber()
-                               << ": cell at (";
-                            for (std::size_t d = 0; d < dimension; ++d)
-                                ss << (d ? ", " : "") << position[d];
-                            ss << "): rho = " << r << ", P = " << P
-                               << ", |B| = " << std::sqrt(bx * bx + by * by + bz * bz);
-                            PHARE_LOG_ERROR(ss.str());
-                            nonFiniteCellLogged = true; // print only the first one
-                        }
+                        auto index = first;
+                        index[dimension - 1] += k;
+                        logNonFinite(layout, B0, index);
                         continue;
                     }
                     maxInvDt = std::max(maxInvDt, invDtl[k]);
                 }
             });
+        });
+    };
+
+    auto scanBand = [&](GridLayout const& layout, auto const& meshData, auto const& hallFactorAt) {
+        auto const& cellStatus = meshData.cellStatusField();
+        auto const& ghosts
+            = meshData.getGhostDataFromCentering(layout.centering(rho.physicalQuantity()));
+        if (ghosts.empty())
+            return;
+        auto const [meshSize, invDtDiffusive, hyperSymbol, dxMin] = patchConstants(layout);
+        constexpr std::array Bq{Scalar::Bx, Scalar::By, Scalar::Bz};
+        constexpr std::array components{core::Component::X, core::Component::Y, core::Component::Z};
+        double const ghostStatus = core::toDouble(core::ElemStatus::Ghost);
+
+        auto const inDomain = [&](core::MeshIndex<dimension> const& index) {
+            for (std::size_t d = 0; d < dimension; ++d)
+            {
+                auto const dir = static_cast<core::Direction>(d);
+                if (index[d] < layout.physicalStartIndex(rho, dir)
+                    or index[d] > layout.physicalEndIndex(rho, dir))
+                    return false;
+            }
+            return true;
+        };
+
+        external.visitB0([&](auto const& B0) {
+            auto const state = [&](core::MeshIndex<dimension> const& index) {
+                auto const r = floored(rho(index), floors.density);
+                std::array<double, 3> const v{rhoV(components[0])(index) / r,
+                                              rhoV(components[1])(index) / r,
+                                              rhoV(components[2])(index) / r};
+                std::array<double, 3> const b1{
+                    GridLayout::template project<Bq[0], Scalar::rho>(B1(components[0]), index),
+                    GridLayout::template project<Bq[1], Scalar::rho>(B1(components[1]), index),
+                    GridLayout::template project<Bq[2], Scalar::rho>(B1(components[2]), index)};
+                auto const P = floored(core::eosEtot1ToP(gamma_, r, v[0], v[1], v[2], b1[0], b1[1],
+                                                         b1[2], Etot1(index)),
+                                       floors.pressure);
+                return std::tuple{r, v, b1, P};
+            };
+            auto const b0Centred = [&](core::MeshIndex<dimension> const& index) {
+                return std::array<double, 3>{
+                    GridLayout::template project<Bq[0], Scalar::rho>(B0(components[0]), index),
+                    GridLayout::template project<Bq[1], Scalar::rho>(B0(components[1]), index),
+                    GridLayout::template project<Bq[2], Scalar::rho>(B0(components[2]), index)};
+            };
+            auto const b0AtFace = [&]<std::size_t d>(core::MeshIndex<dimension> const& face) {
+                return std::array<double, 3>{
+                    GridLayout::template project<Bq[0], Bq[d]>(B0(components[0]), face),
+                    GridLayout::template project<Bq[1], Bq[d]>(B0(components[1]), face),
+                    GridLayout::template project<Bq[2], Bq[d]>(B0(components[2]), face)};
+            };
+            auto const speeds = [&](std::size_t const d, double const r,
+                                    std::array<double, 3> const& v, std::array<double, 3> const& b,
+                                    double const P) {
+                auto const BdotB = b[0] * b[0] + b[1] * b[1] + b[2] * b[2];
+                auto const cfast = core::compute_fast_magnetosonic_(gamma_, r, b[d], BdotB, P);
+                auto const kd    = 2.0 / meshSize[d];
+                auto const ok    = (P >= 0) & (r > 0);
+                auto const nan   = std::numeric_limits<double>::quiet_NaN();
+                return std::array{
+                    ok ? (std::abs(v[d]) + cfast) / meshSize[d] : nan,
+                    ok and isHall_
+                        ? kd * (core::compute_whistler_(kd, r, BdotB) - std::sqrt(BdotB / r))
+                        : (ok ? 0.0 : nan)};
+            };
+
+            auto const rateAt = [&](core::MeshIndex<dimension> const& cell) {
+                auto const [r, v, b1, P] = state(cell);
+                auto const b0            = b0Centred(cell);
+                std::array<double, 3> const b{b1[0] + b0[0], b1[1] + b0[1], b1[2] + b0[2]};
+                double invDtHyperbolic = 0;
+                double invDtWhistler   = 0;
+                [&]<std::size_t... d>(std::index_sequence<d...>) {
+                    (
+                        [&] {
+                            auto [hyperbolic, whistlerRate] = speeds(d, r, v, b, P);
+                            for (auto const side : {0, 1})
+                            {
+                                auto neighbour = cell;
+                                if (side)
+                                    ++neighbour[d];
+                                else
+                                    --neighbour[d];
+                                if (cellStatus(neighbour) != ghostStatus)
+                                    continue;
+                                auto const face              = side ? neighbour : cell;
+                                auto const [rg, vg, b1g, Pg] = state(neighbour);
+                                auto const b0f = b0AtFace.template operator()<d>(face);
+                                std::array<double, 3> const bg{b1g[0] + b0f[0], b1g[1] + b0f[1],
+                                                               b1g[2] + b0f[2]};
+                                auto const ghost = speeds(d, rg, vg, bg, Pg);
+                                if (!std::isfinite(ghost[0]) or !std::isfinite(ghost[1]))
+                                {
+                                    logNonFinite(layout, B0, neighbour);
+                                    hyperbolic = std::numeric_limits<double>::quiet_NaN();
+                                    continue;
+                                }
+                                std::array<double, 3> const be{b1[0] + b0f[0], b1[1] + b0f[1],
+                                                               b1[2] + b0f[2]};
+                                auto const evolved = speeds(d, r, v, be, P);
+                                hyperbolic         = std::max({hyperbolic, ghost[0], evolved[0]});
+                                whistlerRate       = std::max({whistlerRate, ghost[1], evolved[1]});
+                            }
+                            invDtHyperbolic += hyperbolic;
+                            invDtWhistler += whistlerRate;
+                        }(),
+                        ...);
+                }(std::make_index_sequence<dimension>{});
+                auto const BdotB = b[0] * b[0] + b[1] * b[1] + b[2] * b[2];
+                auto const kappa = hyperMode_ == core::HyperMode::spatial
+                                       ? nu_ * dxMin * dxMin * (std::sqrt(BdotB) / r + 1.0)
+                                       : nu_;
+                return invDtHyperbolic * invCflHyperbolic
+                       + invDtWhistler * hallFactorAt(layout, cell) * invCflWhistler
+                       + invDtDiffusive + (nu_ > 0 ? kappa * hyperSymbol : 0.0);
+            };
+
+            for (auto const& ghost : ghosts)
+            {
+                core::MeshIndex<dimension> const g = ghost.index.template as<std::size_t>();
+                for (std::size_t d = 0; d < dimension; ++d)
+                    for (auto const side : {0, 1})
+                    {
+                        auto cell = g;
+                        if (side)
+                            ++cell[d];
+                        else
+                        {
+                            if (cell[d] == 0)
+                                continue;
+                            --cell[d];
+                        }
+                        if (!inDomain(cell) or !core::isEvolved(cellStatus(cell)))
+                            continue;
+                        auto const invDt = rateAt(cell);
+                        if (!std::isfinite(invDt))
+                        {
+                            logNonFinite(layout, B0, cell);
+                            continue;
+                        }
+                        maxInvDt = std::max(maxInvDt, invDt);
+                    }
+            }
         });
     };
 
@@ -630,19 +779,31 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
             auto const& cellStatus = ibm.getMeshData().cellStatusField();
             auto const evolvedAt   = [&](auto const& first) {
                 double const* status = &cellStatus(first);
-                return [status](std::uint32_t const k) {
-                    return status[k] != core::toDouble(core::ElemStatus::Inactive);
-                };
+                return [status](std::uint32_t const k) { return core::isEvolved(status[k]); };
             };
+            double diagonal2 = 0.;
+            for (auto const dx : layout.meshSize())
+                diagonal2 += dx * dx;
+            auto const outward      = 0.5 * std::sqrt(diagonal2);
+            auto const hallFactorAt = [&](GridLayout const& l, auto const& cell) {
+                if (!cutoff.enabled)
+                    return 1.;
+                core::Point<std::uint32_t, dimension> local;
+                for (std::size_t d = 0; d < dimension; ++d)
+                    local[d] = static_cast<std::uint32_t>(cell[d]);
+                auto const position = l.fieldNodeCoordinates(rho, l.localToAMR(local));
+                double distance2    = 0.;
+                for (std::size_t d = 0; d < dimension; ++d)
+                    distance2
+                        += (position[d] - cutoff.center[d]) * (position[d] - cutoff.center[d]);
+                return cutoff.factor(std::sqrt(distance2) + outward);
+            };
+            scanBand(layout, ibm.getMeshData(), hallFactorAt);
             if (!isHall_)
             {
                 scanPatch(layout, evolvedAt, 1., fullHall);
                 continue;
             }
-            double diagonal2 = 0.;
-            for (auto const dx : layout.meshSize())
-                diagonal2 += dx * dx;
-            auto const outward  = 0.5 * std::sqrt(diagonal2);
             auto const coverage = cutoff.coverage(layout, rho, outward);
             if (coverage == core::HallCoverage::partial)
                 scanPatch(layout, evolvedAt, 1., [&](auto const& first) {
