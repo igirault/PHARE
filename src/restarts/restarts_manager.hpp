@@ -166,7 +166,7 @@ bool RestartsManager<Writer>::dump(double timeStamp, double timeStep)
     if (!needsWrite_(*restarts_properties_, timeStamp, timeStep))
         return false; // not needed now
 
-    PHARE_LOG_SCOPE(3, "RestartsManager::dump");
+    PHARE_LOG_SCOPE(1, "RestartsManager::dump");
     writer_->dump(*restarts_properties_, timeStamp);
     return true;
 }
