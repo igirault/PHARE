@@ -31,6 +31,19 @@ add_no_mpi_phare_test(${PROJECT_NAME} ${CMAKE_CURRENT_BINARY_DIR})
 
 
 
+add_executable(test-tag-filter test_tag_filter.cpp)
+
+target_include_directories(test-tag-filter PRIVATE
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+  ${GTEST_INCLUDE_DIRS}
+  )
+
+target_link_libraries(test-tag-filter PRIVATE
+  phare_amr
+  ${GTEST_LIBS})
+
+add_no_mpi_phare_test(test-tag-filter ${CMAKE_CURRENT_BINARY_DIR})
+
 set(TAG_CAP_TEST test_inner_boundary_tag_cap)
 
 add_executable(${TAG_CAP_TEST} test_inner_boundary_tag_cap.cpp)
