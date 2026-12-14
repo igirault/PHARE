@@ -45,6 +45,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdio>
 #include <exception>
 #include <fstream>
 #include <iostream>
@@ -570,6 +571,7 @@ void Simulator<opts>::initialize()
     catch (std::exception const& e)
     {
         error = std::string{"EXCEPTION CAUGHT: "} + e.what();
+        std::fprintf(stderr, "PHARE ABORT: %s\n", e.what());
         PHARE_LOG_ERROR(*error);
     }
     catch (...)
@@ -640,6 +642,7 @@ double Simulator<opts>::advance()
     catch (std::exception const& e)
     {
         error = std::string{"EXCEPTION CAUGHT: "} + e.what();
+        std::fprintf(stderr, "PHARE ABORT: %s\n", e.what());
         PHARE_LOG_ERROR(*error);
     }
     catch (...)
