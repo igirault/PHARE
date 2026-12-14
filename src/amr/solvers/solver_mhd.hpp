@@ -11,6 +11,7 @@
 #include "core/logger.hpp"
 #include "core/models/quantities/mhd_quantities.hpp"
 #include "core/numerics/godunov_fluxes/godunov_utils.hpp"
+#include "core/numerics/ohm/ohm.hpp"
 #include "core/numerics/primite_conservative_converter/to_primitive_converter.hpp"
 #include "core/numerics/riemann_solvers/mhd_speeds.hpp"
 #include "core/utilities/index/index.hpp"
@@ -80,6 +81,8 @@ private:
 
     double const gamma_; // adiabatic index
     double const eta_;   // resistivity
+    double const nu_;
+    core::HyperMode const hyperMode_;
     bool const isHall_;
 
 public:
@@ -110,6 +113,8 @@ public:
                    {"sumEtot_fz", MHDQuantity::Scalar::ScalarFlux_z}}
         , gamma_{dict["to_primitive"]["heat_capacity_ratio"].template to<double>()}
         , eta_{dict["constrained_transport"]["resistivity"].template to<double>()}
+        , nu_{dict["fv_method"]["hyper_resistivity"].template to<double>()}
+        , hyperMode_{cppdict::get_value(dict, "fv_method/hyper_mode", core::HyperMode::constant)}
         , isHall_{cppdict::get_value(dict, "fv_method/hall", false)}
     {
     }
@@ -438,7 +443,10 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
 {
     PHARE_LOG_SCOPE(1, "SolverMHD::computeStableDt");
 
-    auto const [wave, diffusive] = cflNumbers;
+    auto const [cflHyperbolic, cflWhistler, cflDiffusive, cflHyperResistive] = cflNumbers;
+
+    auto const invCflHyperbolic = 1. / cflHyperbolic;
+    auto const invCflWhistler   = 1. / cflWhistler;
 
     auto& mhdModel = dynamic_cast<MHDModel&>(model);
     auto& rho      = mhdModel.state.rho;
@@ -447,7 +455,7 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
     auto& Etot1    = mhdModel.state.Etot1;
     auto& external = mhdModel.externalFieldManager.state();
 
-    double dt                = std::numeric_limits<double>::max();
+    double maxInvDt          = 0;
     bool nonFiniteCellLogged = false;
 
     for (auto& patch : level)
@@ -457,14 +465,12 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
 
         auto const meshSize = layout.meshSize();
 
-        // diffusive cfl constraint
-        if (eta_ > 0)
-        {
-            double invdx2 = 0;
-            for (std::size_t d = 0; d < dimension; ++d)
-                invdx2 += 1.0 / (meshSize[d] * meshSize[d]);
-            dt = std::min(dt, diffusive / (2.0 * eta_ * invdx2));
-        }
+        double invdx2 = 0;
+        for (std::size_t d = 0; d < dimension; ++d)
+            invdx2 += 1.0 / (meshSize[d] * meshSize[d]);
+        auto const invDtDiffusive = 4.0 * eta_ * invdx2 / cflDiffusive;
+        auto const hyperSymbol    = 4.0 * invdx2 * 4.0 * invdx2 / cflHyperResistive;
+        auto const dxMin          = *std::min_element(meshSize.begin(), meshSize.end());
 
         auto const& rhoVx = rhoV(core::Component::X);
         auto const& rhoVy = rhoV(core::Component::Y);
@@ -473,13 +479,9 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
         auto const& B1y   = B1(core::Component::Y);
         auto const& B1z   = B1(core::Component::Z);
 
-        // wave cfl constraint: invDtWave and wave / invDtWave for the cells of a line, then
-        // the minimum over its finite ones
         external.visitB0([&](auto const& B0) {
-            auto const lineSize = layout.domainBoxFor(rho).shape()[dimension - 1];
-            core::Scratch<double> lineDt{2 * lineSize};
-            double* const dtl = lineDt.data();
-            double* const inv = dtl + lineSize;
+            core::Scratch<double> lineInvDt{layout.domainBoxFor(rho).shape()[dimension - 1]};
+            double* const invDtl = lineInvDt.data();
             layout.evalOnSpans(rho, [&](core::MeshIndex<dimension> const& first,
                                         std::uint32_t const n) {
                 auto const at = [&](auto const& F) -> double const* { return &F(first); };
@@ -520,29 +522,35 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
                     std::array<double, 3> const v{vx, vy, vz};
                     std::array<double, 3> const b{bx, by, bz};
 
-                    // sum_d (|v_d| + c_fast_d + v_w_d - v_A) / dx_d over simulated directions
-                    auto const waveRate = [&](std::size_t d) PHARE_LAMBDA_ALWAYS_INLINE {
+                    auto const hyperbolicRate = [&](std::size_t d) PHARE_LAMBDA_ALWAYS_INLINE {
                         auto const cfast
                             = core::compute_fast_magnetosonic_(gamma_, r, b[d], BdotB, P);
-                        // Hall whistler
-                        auto const cw = isHall_
-                                            ? core::compute_whistler_(1.0 / meshSize[d], r, BdotB)
-                                                  - std::sqrt(BdotB / r)
-                                            : 0.0;
-                        return (std::abs(v[d]) + cfast + cw) / meshSize[d];
+                        return (std::abs(v[d]) + cfast) / meshSize[d];
                     };
-                    double invDtWave = 0;
+                    auto const whistlerRate = [&](std::size_t d) PHARE_LAMBDA_ALWAYS_INLINE {
+                        auto const kd = 2.0 / meshSize[d];
+                        return kd * (core::compute_whistler_(kd, r, BdotB) - std::sqrt(BdotB / r));
+                    };
+                    double invDtHyperbolic = 0;
+                    double invDtWhistler   = 0;
                     [&]<std::size_t... d>(std::index_sequence<d...>) PHARE_LAMBDA_ALWAYS_INLINE {
-                        ((invDtWave += waveRate(d)), ...);
+                        ((invDtHyperbolic += hyperbolicRate(d)), ...);
+                        ((invDtWhistler += isHall_ ? whistlerRate(d) : 0.0), ...);
                     }(std::make_index_sequence<dimension>{});
-                    inv[k] = ((P >= 0) & (r > 0)) ? invDtWave
-                                                  : std::numeric_limits<double>::quiet_NaN();
-                    dtl[k] = wave / invDtWave;
+
+                    auto const kappa = hyperMode_ == core::HyperMode::spatial
+                                           ? nu_ * dxMin * dxMin * (std::sqrt(BdotB) / r + 1.0)
+                                           : nu_;
+                    auto const invDt = invDtHyperbolic * invCflHyperbolic
+                                       + invDtWhistler * invCflWhistler + invDtDiffusive
+                                       + (nu_ > 0 ? kappa * hyperSymbol : 0.0);
+                    invDtl[k]
+                        = ((P >= 0) & (r > 0)) ? invDt : std::numeric_limits<double>::quiet_NaN();
                 }
                 for (std::uint32_t k = 0; k < n; ++k)
                 {
-                    if (std::isfinite(inv[k]))
-                        dt = std::min(dt, dtl[k]);
+                    if (std::isfinite(invDtl[k]))
+                        maxInvDt = std::max(maxInvDt, invDtl[k]);
                     else if (!nonFiniteCellLogged)
                     {
                         auto index = first;
@@ -555,7 +563,10 @@ double SolverMHD<MHDModel, AMR_Types, TimeIntegratorStrategy>::computeStableDt(
         });
     }
 
-    return nonFiniteCellLogged ? -1.0 : dt;
+    if (nonFiniteCellLogged)
+        return -1.0;
+
+    return maxInvDt > 0 ? 1.0 / maxInvDt : std::numeric_limits<double>::max();
 }
 
 template<typename MHDModel, typename AMR_Types, typename TimeIntegratorStrategy>
