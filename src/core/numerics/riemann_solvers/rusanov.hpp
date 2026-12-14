@@ -17,12 +17,14 @@ public:
     static constexpr UCTCoefficients uct_coefficients{.halfAdvective  = true,
                                                       .equalDiffusive = true};
 
+    constexpr static bool supports_poynting_flux_from_ct = true;
+
     Rusanov(double const gamma)
         : gamma_{gamma}
     {
     }
 
-    template<auto direction>
+    template<auto direction, bool poynting_flux_from_ct = false>
     PHARE_ALWAYS_INLINE auto solve(auto& uL, auto& uR, auto const& fL, auto const& fR)
     {
         auto const hydro_speed = face_waves<direction>(gamma_, uL, uR).largest();
@@ -32,9 +34,9 @@ public:
         uL.to_conservative(gamma_);
         uR.to_conservative(gamma_);
 
-        auto const [Frho, FrhoVx, FrhoVy, FrhoVz, FBx, FBy, FBz, FEtot]
-            = rusanov_(uL.as_reduced_conservative_tuple(), uR.as_reduced_conservative_tuple(),
-                       fL.as_tuple(), fR.as_tuple(), hydro_speed);
+        auto const [Frho, FrhoVx, FrhoVy, FrhoVz, FBx, FBy, FBz, FEtot] = rusanov_(
+            dissipated_<poynting_flux_from_ct>(uL), dissipated_<poynting_flux_from_ct>(uR),
+            fL.as_tuple(), fR.as_tuple(), hydro_speed);
 
         return PerIndex{Frho, {FrhoVx, FrhoVy, FrhoVz}, {FBx, FBy, FBz}, FEtot};
     }
@@ -53,6 +55,15 @@ public:
 
 private:
     double const gamma_;
+
+    template<bool poynting_flux_from_ct>
+    PHARE_ALWAYS_INLINE static auto dissipated_(auto const& u)
+    {
+        if constexpr (poynting_flux_from_ct)
+            return u.as_hydro_conservative_tuple();
+        else
+            return u.as_reduced_conservative_tuple();
+    }
 
     PHARE_ALWAYS_INLINE auto rusanov_(auto const& uL, auto const& uR, auto const& fL,
                                       auto const& fR, auto const S) const

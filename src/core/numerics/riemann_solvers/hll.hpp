@@ -15,12 +15,14 @@ public:
     static constexpr UCTCoefficients uct_coefficients{.halfAdvective  = false,
                                                       .equalDiffusive = true};
 
+    constexpr static bool supports_poynting_flux_from_ct = true;
+
     HLL(double const gamma)
         : gamma_{gamma}
     {
     }
 
-    template<auto direction>
+    template<auto direction, bool poynting_flux_from_ct = false>
     PHARE_ALWAYS_INLINE auto solve(auto& uL, auto& uR, auto const& fL, auto const& fR)
     {
         auto const [hydro_speedL, hydro_speedR] = face_waves<direction>(gamma_, uL, uR).fan();
@@ -31,7 +33,7 @@ public:
         uR.to_conservative(gamma_);
 
         auto const [Frho, FrhoVx, FrhoVy, FrhoVz, FBx, FBy, FBz, FEtot]
-            = hll_(uL.as_reduced_conservative_tuple(), uR.as_reduced_conservative_tuple(),
+            = hll_(dissipated_<poynting_flux_from_ct>(uL), dissipated_<poynting_flux_from_ct>(uR),
                    fL.as_tuple(), fR.as_tuple(), hydro_speedL, hydro_speedR);
 
         return PerIndex{Frho, {FrhoVx, FrhoVy, FrhoVz}, {FBx, FBy, FBz}, FEtot};
@@ -52,6 +54,15 @@ public:
 
 private:
     double const gamma_;
+
+    template<bool poynting_flux_from_ct>
+    PHARE_ALWAYS_INLINE static auto dissipated_(auto const& u)
+    {
+        if constexpr (poynting_flux_from_ct)
+            return u.as_hydro_conservative_tuple();
+        else
+            return u.as_reduced_conservative_tuple();
+    }
 
     // these are used for the riemann averagings that are always done after speed computation per
     // index. This is needed for the save transverse magnetic field in godunov fluxes for any

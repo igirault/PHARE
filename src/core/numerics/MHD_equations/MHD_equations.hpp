@@ -16,7 +16,7 @@ public:
     {
     }
 
-    template<auto direction>
+    template<auto direction, bool poynting_flux_from_ct = false>
     PHARE_ALWAYS_INLINE auto compute(auto const& u) const
     {
         auto const rho = u.rho;
@@ -35,6 +35,14 @@ public:
         auto const Ey          = V.x * B.z - V.z * B.x;
         auto const Ez          = V.y * B.x - V.x * B.y;
 
+        auto const energy_flux
+            = [&](auto const Vn, [[maybe_unused]] auto const poynting) PHARE_LAMBDA_ALWAYS_INLINE {
+                  if constexpr (poynting_flux_from_ct)
+                      return (HydroEnergy + P) * Vn;
+                  else
+                      return (HydroEnergy + P) * Vn + poynting;
+              };
+
         if constexpr (direction == Direction::X)
         {
             auto F_rho   = rho * V.x;
@@ -45,7 +53,7 @@ public:
             auto F_Bx    = 0.0;
             auto F_By    = B.y * V.x - V.y * B.x;
             auto F_Bz    = B.z * V.x - V.z * B.x;
-            auto F_Etot  = (HydroEnergy + P) * V.x + Ey * B1.z - Ez * B1.y;
+            auto F_Etot  = energy_flux(V.x, Ey * B1.z - Ez * B1.y);
 
             return PerIndex{F_rho, {F_rhoVx, F_rhoVy, F_rhoVz}, {F_Bx, F_By, F_Bz}, F_Etot};
         }
@@ -59,7 +67,7 @@ public:
             auto F_Bx    = B.x * V.y - V.x * B.y;
             auto F_By    = 0.0;
             auto F_Bz    = B.z * V.y - V.z * B.y;
-            auto F_Etot  = (HydroEnergy + P) * V.y + Ez * B1.x - Ex * B1.z;
+            auto F_Etot  = energy_flux(V.y, Ez * B1.x - Ex * B1.z);
 
             return PerIndex{F_rho, {F_rhoVx, F_rhoVy, F_rhoVz}, {F_Bx, F_By, F_Bz}, F_Etot};
         }
@@ -73,7 +81,7 @@ public:
             auto F_Bx    = B.x * V.z - V.x * B.z;
             auto F_By    = B.y * V.z - V.y * B.z;
             auto F_Bz    = 0.0;
-            auto F_Etot  = (HydroEnergy + P) * V.z + Ex * B1.y - Ey * B1.x;
+            auto F_Etot  = energy_flux(V.z, Ex * B1.y - Ey * B1.x);
 
             return PerIndex{F_rho, {F_rhoVx, F_rhoVy, F_rhoVz}, {F_Bx, F_By, F_Bz}, F_Etot};
         }
