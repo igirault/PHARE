@@ -247,6 +247,14 @@ class TestSimulation(unittest.TestCase):
         with self.assertRaises(ValueError):
             MHDModel(bx=lambda x, y: 0.7 + 0 * x)
 
+    def test_b1_with_vector_potential_rejected(self):
+        global_vars.sim = None
+        simulation.Simulation(
+            **self._mhd_kwargs(cells=(80, 40), domain_size=(10.0, 8.0))
+        )
+        with self.assertRaises(ValueError):
+            MHDModel(b1z=lambda x, y: 0 * x, az=lambda x, y: 0.5 * y - 1.0 * x)
+
     def tagging_simulation(self, **kwargs):
         return simulation.Simulation(
             time_step_nbr=self.time_step_nbr,

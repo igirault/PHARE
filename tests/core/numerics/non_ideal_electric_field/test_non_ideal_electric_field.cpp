@@ -1,7 +1,7 @@
 #include "phare_core.hpp"
 #include "simulator/simulator_def.hpp"
-#include "core/utilities/box/box.hpp"
 #include "core/data/field/zero_field.hpp"
+#include "core/utilities/box/box.hpp"
 #include "core/numerics/ampere/ampere.hpp"
 #include "core/numerics/differential_operators.hpp"
 #include "core/numerics/constrained_transport/non_ideal_electric_field.hpp"
