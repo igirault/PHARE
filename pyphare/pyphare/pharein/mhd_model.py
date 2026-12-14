@@ -38,7 +38,10 @@ class MHDModel:
 
         * **density** (*function or number*), default=1, mass density profile.
         * **vx**, **vy**, **vz** (*function or number*), default=(1, 0, 0), velocity profile, per direction.
-        * **bx**, **by**, **bz** (*function or number*), default=(1, 0, 0), magnetic field profile, per direction.
+        * **bx**, **by**, **bz** (*function or number*), default=(1, 0, 0), total magnetic field profile, per direction.
+        * **b1x**, **b1y**, **b1z** (*function or number*), default=(0, 0, 0), magnetic field profile minus the external field
+          (:class:`~pyphare.pharein.DipoleExternalField` or
+          :class:`~pyphare.pharein.UserDefinedExternalField`), per direction. Exclusive with **bx**, **by**, **bz**.
         * **p** (*function or number*), default=1, thermal pressure profile.
         * **ax**, **ay**, **az** (*function or number*), default=None, vector potential profile, per direction.
 
@@ -52,6 +55,7 @@ class MHDModel:
     together with ``az``, not with ``ax`` or ``ay``. A is not supported in 1D. A
     need not be periodic, only its curl does (e.g. a Harris sheet Az).
     """
+
     def defaulter(self, input, value):
         if input is not None:
             if isinstance(input, numbers.Real):
@@ -89,6 +93,9 @@ class MHDModel:
         ax=None,
         ay=None,
         az=None,
+        b1x=None,
+        b1y=None,
+        b1z=None,
     ):
         if global_vars.sim is None:
             raise RuntimeError("A simulation must be declared before a model")
@@ -104,6 +111,23 @@ class MHDModel:
         vz = self.defaulter(vz, 0.0)
         p = self.defaulter(p, 1.0)
 
+        b1_given = any(b is not None for b in (b1x, b1y, b1z))
+        if b1_given and any(b is not None for b in (bx, by, bz)):
+            raise ValueError(
+                "MHDModel: provide either (bx, by, bz) or (b1x, b1y, b1z), not both"
+            )
+
+        if b1_given and any(a is not None for a in (ax, ay, az)):
+            raise ValueError(
+                "MHDModel: (b1x, b1y, b1z) cannot be given with a vector potential "
+                "(ax, ay, az), which gives the total magnetic field"
+            )
+
+        if b1_given:
+            bx = self.defaulter(b1x, 0.0)
+            by = self.defaulter(b1y, 0.0)
+            bz = self.defaulter(b1z, 0.0)
+
         self.model_dict = {}
 
         self.model_dict.update(
@@ -113,6 +137,7 @@ class MHDModel:
                 "vy": vy,
                 "vz": vz,
                 "p": p,
+                "b_is_total": not b1_given,
             }
         )
         self.model_dict.update(
@@ -145,6 +170,9 @@ class MHDModel:
         return True
 
     def validate_inflow_normal_b(self, sim, rtol=1e-6):
+        if not self.model_dict["b_is_total"] and sim.external_field is not None:
+            return
+
         domain = sim.simulation_domain()
         for location, bc in sim.domain_boundaries.items():
             if not isinstance(bc, SuperMagnetofastInflowBoundary):
