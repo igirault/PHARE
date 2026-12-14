@@ -55,6 +55,7 @@ class MHDModel:
     together with ``az``, not with ``ax`` or ``ay``. A is not supported in 1D. A
     need not be periodic, only its curl does (e.g. a Harris sheet Az).
     """
+
     def defaulter(self, input, value):
         if input is not None:
             if isinstance(input, numbers.Real):
