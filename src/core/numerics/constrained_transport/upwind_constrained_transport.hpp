@@ -2,23 +2,22 @@
 #define PHARE_UPWIND_CONSTRAINED_TRANSPORT_HPP
 
 
-#include "core/def.hpp"
+#include "core/data/field/zero_field.hpp"
 #include "core/data/grid/gridlayoutdefs.hpp"
+#include "core/data/ndarray/ndarray_vector.hpp"
 #include "core/data/vecfield/vecfield_component.hpp"
+#include "core/def.hpp"
 #include "core/models/quantities/mhd_quantities.hpp"
 #include "core/numerics/ohm/ohm.hpp"
-#include "core/utilities/index/index.hpp"
-
-#include "core/data/ndarray/ndarray_vector.hpp"
-#include "core/data/field/zero_field.hpp"
-#include "core/utilities/meta/for_N.hpp"
-#include "core/utilities/scratch.hpp"
 #include "core/numerics/reconstructions/stencil.hpp"
 #include "core/numerics/riemann_solvers/uct_coefficients.hpp"
+#include "core/utilities/index/index.hpp"
+#include "core/utilities/meta/for_N.hpp"
+#include "core/utilities/scratch.hpp"
 
 #include <algorithm>
 #include <array>
-#include <cmath>
+#include <initializer_list>
 
 namespace PHARE::core
 {

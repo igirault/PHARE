@@ -1,7 +1,9 @@
 #ifndef CORE_NUMERICS_RECONSTRUCTION_WENO3_HPP
 #define CORE_NUMERICS_RECONSTRUCTION_WENO3_HPP
 
+
 #include "core/numerics/reconstructions/stencil.hpp"
+
 #include <tuple>
 #include <utility>
 

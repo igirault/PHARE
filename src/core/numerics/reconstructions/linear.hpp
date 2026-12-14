@@ -1,8 +1,9 @@
 #ifndef CORE_NUMERICS_RECONSTRUCTION_LINEAR_HPP
 #define CORE_NUMERICS_RECONSTRUCTION_LINEAR_HPP
 
-#include "core/numerics/slope_limiters/van_leer.hpp"
 #include "core/numerics/reconstructions/stencil.hpp"
+#include "core/numerics/slope_limiters/van_leer.hpp"
+
 #include <utility>
 
 namespace PHARE::core

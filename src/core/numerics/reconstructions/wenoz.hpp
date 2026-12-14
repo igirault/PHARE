@@ -1,8 +1,11 @@
 #ifndef CORE_NUMERICS_RECONSTRUCTION_WENOZ_HPP
 #define CORE_NUMERICS_RECONSTRUCTION_WENOZ_HPP
 
+
 #include "core/numerics/reconstructions/stencil.hpp"
+
 #include <cmath>
+#include <cstdlib>
 #include <tuple>
 #include <utility>
 
