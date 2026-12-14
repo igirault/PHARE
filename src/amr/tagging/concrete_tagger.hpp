@@ -8,14 +8,17 @@
 
 #include "phare_mpi.hpp" // IWYU pragma: keep
 
+#include "amr/physical_models/mhd_model.hpp"
 #include "amr/physical_models/physical_model.hpp"
 #include "amr/resources_manager/amr_utils.hpp"
+#include "amr/tagging/inner_boundary_tag_cap.hpp"
 #include "amr/tagging/tagger.hpp"
 #include "amr/tagging/tagger_strategy.hpp"
 
 #include <SAMRAI/pdat/CellData.h>
 
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -44,8 +47,11 @@ public:
 
     void tag(IPhysicalModel& model, patch_t& patch, int tag_index);
 
+    void capInnerBoundary(InnerBoundaryCap<Model::dimension> cap) { ibCap_ = std::move(cap); }
+
 private:
     std::unique_ptr<TaggerStrategy<Model>> strat_;
+    std::optional<InnerBoundaryCap<Model::dimension>> ibCap_;
 };
 
 
@@ -70,6 +76,10 @@ void ConcreteTagger<Model>::tag(PHARE::solver::IPhysicalModel<amr_t>& model, pat
         auto pd   = dynamic_cast<SAMRAI::pdat::CellData<int>*>(patch.getPatchData(tag_index).get());
         auto tags = pd->getPointer();
         strat_->tag(concreteModel, layout, tags);
+
+        if (ibCap_ && patch.getPatchLevelNumber() >= ibCap_->maxLevel)
+            clearTagsNearInnerBoundary(layout, *ibCap_->geometry, tags,
+                                       ibCap_->margin + ibCap_->tagBuffer + ibCap_->block - 1);
 
 
         // These tags will be saved even if they are not used in diags during this advance

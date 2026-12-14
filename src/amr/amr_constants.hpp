@@ -10,6 +10,8 @@ static std::size_t constexpr refinementRatio = 2;
 
 static std::size_t constexpr MAX_LEVEL_IDX = 9; // 10 levels
 
+static int constexpr TILE_SIZE = 8;
+
 } // namespace PHARE::amr
 
 

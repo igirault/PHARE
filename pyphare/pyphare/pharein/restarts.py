@@ -201,6 +201,19 @@ def is_restartable_compared_to(curr_sim, prev_sim):
     # use negative operator for printing
     _do(operator.ne, ["cells", "dl", "max_nbr_levels"])
 
+    def _ib_max_level(sim):
+        return getattr(getattr(sim, "inner_boundary", None), "max_level", None)
+
+    if _ib_max_level(curr_sim) != _ib_max_level(prev_sim):
+        failed.append(
+            (
+                "inner_boundary.max_level",
+                _ib_max_level(curr_sim),
+                _ib_max_level(prev_sim),
+                operator.ne,
+            )
+        )
+
     if failed:
         print("ERROR: Simulation not restartable - variable mismatch")
         for key, curr, prev, op in failed:
