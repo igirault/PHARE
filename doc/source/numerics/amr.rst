@@ -147,7 +147,11 @@ Along a direction where values sit at cell centres, the two fine values become
 :math:`c_I \mp s/4` with a slope :math:`s` chosen from the neighbours: the
 unlimited slope :math:`(c_{I+1}-c_{I-1})/2` as long as :math:`|s|/4 \le d\,|c_I|`
 (``refinement_limiter_param``, :math:`d = 0.06` by default), the
-monotonized-central slope otherwise.
+monotonized-central slope otherwise. ``refinement_limiter = "minmod"`` always
+takes the smaller of the two one-sided differences,
+:math:`s = \mathrm{minmod}(c_I-c_{I-1},\, c_{I+1}-c_I)`, and zero at an
+extremum: the fine values stay between :math:`c_I` and its neighbours, at the
+price of a flattened smooth extremum. It takes no parameter.
 
 With a limiter, the directions are refined one after the other and the result
 is averaged over the possible orders of the directions. In MHD the total energy

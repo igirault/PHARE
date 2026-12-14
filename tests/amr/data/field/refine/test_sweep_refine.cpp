@@ -60,6 +60,7 @@ using Fill_t = PHARE::amr::detail::SweepFill<dim, 2, R>;
 struct CentralRule
 {
     static constexpr int width           = 1;
+    static constexpr bool takesParam     = false;
     static constexpr double defaultParam = 0.;
 
     static double slope(std::array<double, 3> const&, double unlimited, double) noexcept
@@ -499,6 +500,76 @@ TEST(SweepFill, childrenStayBoundedAtAStepCorner)
 
 
 
+// minmod: every child stays within the coarse neighbourhood of its anchor, whatever the data, the
+// children of a cell average to it, and a linear profile is reproduced
+TYPED_TEST(SweepFillDim, minmodChildrenAreBoundedConservativeAndExactOnLinearProfiles)
+{
+    constexpr std::size_t dim = TypeParam::value;
+    using Fill                = Fill_t<dim, refinement::MinModRule>;
+    auto const region         = interiorFineRegion<dim>();
+
+    auto const coarse = coarseData<dim>(57 + dim);
+    auto const block  = Fill::refineRegion(reader(coarse), region, allDual<dim>(), 0.);
+
+    std::size_t outside = 0;
+    double worstMean    = 0.;
+    for_each_point(coarsen(region), [&](auto const& a) {
+        Point_t<dim> const I{a};
+        double lo = coarse(I), hi = coarse(I);
+        for_each_point(IBox<dim>{I - 1, I + 1}, [&](auto const& J) {
+            lo = std::min(lo, coarse(J));
+            hi = std::max(hi, coarse(J));
+        });
+        double mean = 0.;
+        for_each_point(IBox<dim>{I * 2, I * 2 + 1}, [&](auto const& f) {
+            outside += !(block(f) >= lo - 1e-14 and block(f) <= hi + 1e-14);
+            mean += block(f) / static_cast<double>(1u << dim);
+        });
+        worstMean = std::max(worstMean, std::abs(mean - coarse(I)));
+    });
+    EXPECT_EQ(outside, 0u) << "dim " << dim;
+    EXPECT_LE(worstMean, 1e-14) << "dim " << dim;
+
+    auto const linear = [](Point_t<dim> const& I) {
+        double value = 1.2;
+        for (std::size_t d = 0; d < dim; ++d)
+            value += (0.7 - 0.55 * static_cast<double>(d)) * I[d];
+        return value;
+    };
+    auto const fineLinear = [](Point_t<dim> const& f) {
+        double value = 1.2;
+        for (std::size_t d = 0; d < dim; ++d)
+            value += (0.7 - 0.55 * static_cast<double>(d)) * (f[d] - 0.5) / 2.;
+        return value;
+    };
+    auto const lblock = Fill::refineRegion(linear, region, allDual<dim>(), 0.);
+    double worst      = 0.;
+    for_each_point(region, [&](auto const& f) {
+        worst = std::max(worst, std::abs(lblock(Point_t<dim>{f}) - fineLinear(Point_t<dim>{f})));
+    });
+    EXPECT_LE(worst, 1e-13) << "dim " << dim;
+}
+
+
+
+// the unlimited child of a local minimum next to a steep rise is negative, 0.5 + (1 - 10) / 8;
+// minmod leaves the minimum flat
+TEST(SweepFill, minmodChildOfAMinimumNextToASteepRiseStaysInRange)
+{
+    auto const coarse = [](Point_t<1> const& I) { return I[0] < 3 ? 10. : (I[0] == 3 ? 0.5 : 1.); };
+    IBox<1> const region{Point_t<1>{6}, Point_t<1>{7}};
+
+    auto const unlimited = Fill_t<1, CentralRule>::refineRegion(coarse, region, allDual<1>(), 0.);
+    EXPECT_LT(unlimited(Point_t<1>{7}), 0.);
+
+    auto const limited
+        = Fill_t<1, refinement::MinModRule>::refineRegion(coarse, region, allDual<1>(), 0.);
+    EXPECT_EQ(limited(Point_t<1>{6}), 0.5);
+    EXPECT_EQ(limited(Point_t<1>{7}), 0.5);
+}
+
+
+
 // the rule at negative AMR indices: the same data shifted to positive indices gives the same
 // children, every centering
 TYPED_TEST(SweepFillMultiDim, sweepsAreShiftInvariantAtNegativeIndices)
@@ -545,6 +616,11 @@ TEST(SweepFieldRefiner, factoryMapsEverySettingToItsKernel)
         FieldRefinementOrder::Linear, RefinementLimiter{FieldRefinementLimiter::MCGate});
     EXPECT_TRUE((isA<SweepFieldRefiner<Layout, G, 2, Rule>>(gate)));
     EXPECT_EQ(gate->coarseStencilWidth(), 1);
+
+    auto const minmod = makeRefineKernel<Layout, G>(
+        FieldRefinementOrder::Linear, RefinementLimiter{FieldRefinementLimiter::MinMod});
+    EXPECT_TRUE((isA<SweepFieldRefiner<Layout, G, 2, refinement::MinModRule>>(minmod)));
+    EXPECT_EQ(minmod->coarseStencilWidth(), 1);
 }
 
 
@@ -557,6 +633,11 @@ TEST(RefinementLimiter, defaultsTheParameterAndRejectsInvalidOnes)
     EXPECT_THROW((RefinementLimiter{FieldRefinementLimiter::None, 0.1}), std::runtime_error);
     EXPECT_THROW((RefinementLimiter{FieldRefinementLimiter::MCGate, -0.1}), std::runtime_error);
     EXPECT_THROW((RefinementLimiter{FieldRefinementLimiter::MCGate, NaN}), std::runtime_error);
+
+    // "minmod" has no parameter
+    EXPECT_EQ(RefinementLimiter{FieldRefinementLimiter::MinMod}.rule(),
+              FieldRefinementLimiter::MinMod);
+    EXPECT_THROW((RefinementLimiter{FieldRefinementLimiter::MinMod, 0.1}), std::runtime_error);
 }
 
 

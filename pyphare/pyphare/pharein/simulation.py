@@ -703,7 +703,8 @@ def check_refinement_operator(**kwargs):
 
 
 # early check of the names the C++ side accepts (FieldRefinementLimiter)
-refinement_limiters = ("none", "mc_gate")
+refinement_limiters = ("none", "mc_gate", "minmod")
+refinement_limiters_with_param = ("mc_gate",)
 
 
 def check_refinement_limiter(**kwargs):
@@ -711,7 +712,9 @@ def check_refinement_limiter(**kwargs):
 
     "none" (default) is the unlimited linear refinement. "mc_gate" keeps the unlimited
     slope while the refined values stay within a fraction (refinement_limiter_param) of
-    the coarse value, and takes the monotonized-central slope otherwise.
+    the coarse value, and takes the monotonized-central slope otherwise. "minmod" takes
+    the smaller of the two one-sided differences: the refined values stay between the
+    coarse cell and its neighbours.
     """
     limiter = kwargs.get("refinement_limiter", "none")
     if not isinstance(limiter, str) or limiter not in refinement_limiters:
@@ -723,7 +726,7 @@ def check_refinement_limiter(**kwargs):
 
 def check_refinement_limiter_param(**kwargs):
     """Parameter of the refinement limiter: None (default) means the limiter's own
-    default. Every limiter but "none" takes one, a non-negative number."""
+    default. Only "mc_gate" takes one, a non-negative number."""
     limiter = kwargs["refinement_limiter"]
     param = kwargs.get("refinement_limiter_param", None)
     if param is None:
@@ -736,7 +739,7 @@ def check_refinement_limiter_param(**kwargs):
             f"Error: refinement_limiter_param must be a number, got {param!r}"
         )
 
-    if limiter == "none":
+    if limiter not in refinement_limiters_with_param:
         raise ValueError(
             f"Error: refinement limiter '{limiter}' takes no parameter "
             f"(refinement_limiter_param given: {param:g})"
@@ -1191,9 +1194,9 @@ class Simulation:
         * **smallest_patch_size** (``int`` or ``tuple``), minimum number of cells in a patch in each direction
           This parameter cannot be smaller than the number of field ghost nodes
         * **largest_patch_size** (``int`` or ``tuple``), maximum size of a patch in each direction
-        * **refinement_limiter** (``str``), {"none" (default), "mc_gate"}, slope limiter of the field
+        * **refinement_limiter** (``str``), {"none" (default), "mc_gate", "minmod"}, slope limiter of the field
           refinement (prolongation) onto new, regridded and ghost fine cells. "none" is the unlimited linear
-          refinement. In an MHD run it applies to the density, momentum, total energy and magnetic field; in a
+          refinement, "minmod" keeps the fine values between the coarse neighbours. In an MHD run it applies to the density, momentum, total energy and magnetic field; in a
           hybrid run to the magnetic field only.
         * **refinement_limiter_param** (``float``), default=None, parameter of `refinement_limiter`, accepted by
           "mc_gate" only: the relative variation (default 0.06) below which the slope is left unlimited.

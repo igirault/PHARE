@@ -40,13 +40,14 @@ enum class FieldRefinementOrder { Linear = 2 };
 
 //! Slope rule limiting the refinement along the dual directions of a quantity, see
 //! core/numerics/refinement/slope_rules.hpp. None is the unlimited refinement.
-enum class FieldRefinementLimiter { None, MCGate };
+enum class FieldRefinementLimiter { None, MCGate, MinMod };
 
 //! Name of each limiter in the simulation input.
 using LimiterName = std::pair<FieldRefinementLimiter, std::string_view>;
-inline constexpr std::array<LimiterName, 2> limiterNames{{
+inline constexpr std::array<LimiterName, 3> limiterNames{{
     {FieldRefinementLimiter::None, "none"},
     {FieldRefinementLimiter::MCGate, "mc_gate"},
+    {FieldRefinementLimiter::MinMod, "minmod"},
 }};
 
 NO_DISCARD inline std::string limiterName(FieldRefinementLimiter const rule)
@@ -83,6 +84,8 @@ decltype(auto) withRule(FieldRefinementLimiter const limiter, Fn&& fn)
         case FieldRefinementLimiter::None: break;
         case FieldRefinementLimiter::MCGate:
             return fn(std::type_identity<core::refinement::MCGateRule>{});
+        case FieldRefinementLimiter::MinMod:
+            return fn(std::type_identity<core::refinement::MinModRule>{});
     }
     throw std::logic_error("no slope rule for this FieldRefinementLimiter: the unlimited "
                            "refinement is CompositeFieldRefiner");
@@ -91,8 +94,8 @@ decltype(auto) withRule(FieldRefinementLimiter const limiter, Fn&& fn)
 /**
  * @brief Slope limiter of the field refinement and the parameter its rule runs with.
  *
- * Checked at construction: "none" takes no parameter, a rule's parameter is a finite
- * non-negative number, and an absent one is the rule's default.
+ * Checked at construction: "none" and the rules without one ("minmod") take no parameter, a
+ * rule's parameter is a finite non-negative number, and an absent one is the rule's default.
  */
 class RefinementLimiter
 {
@@ -111,6 +114,13 @@ public:
                     + core::to_string_exact(*param) + ")");
             return;
         }
+
+        auto const takesParam = withRule(
+            rule, []<typename Rule>(std::type_identity<Rule>) { return Rule::takesParam; });
+        if (param and !takesParam)
+            throw std::runtime_error("refinement limiter '" + limiterName(rule)
+                                     + "' takes no parameter (refinement_limiter_param given: "
+                                     + core::to_string_exact(*param) + ")");
 
         if (param and (!std::isfinite(*param) or *param < 0.))
             throw std::runtime_error("refinement_limiter_param of '" + limiterName(rule)
