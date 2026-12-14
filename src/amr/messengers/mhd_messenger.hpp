@@ -18,6 +18,7 @@
 #include "amr/data/field/refine/field_refine_patch_strategy.hpp"
 #include "amr/data/field/refine/magnetic_composite_refiner.hpp"
 #include "amr/data/field/refine/magnetic_refine_patch_strategy.hpp"
+#include "amr/data/field/refine/mhd_internal_energy_refine_patch_strategy.hpp"
 #include "amr/data/field/refine/sweep_field_refiner.hpp"
 #include "amr/data/field/refine/total_energy_refine_operator.hpp"
 #include "amr/data/field/time_interpolate/field_linear_time_interpolate.hpp"
@@ -585,6 +586,22 @@ namespace amr
                 *rhoId, *rhoVId);
         }
 
+        CompositeRefinePatchStrategy::strategy_ptr
+        makeInternalEnergyStrategy_(std::string const& rhoName, std::string const& rhoVName,
+                                    std::string const& BName, std::string const& EtotName)
+        {
+            if (refinementConfig_.limiter.rule() == FieldRefinementLimiter::None)
+                return nullptr;
+
+            auto&& [rhoId, rhoVId, BId, EtotId]
+                = resourcesManager_->getIDsList(rhoName, rhoVName, BName, EtotName);
+            auto strategy = std::make_shared<InternalEnergyRefinePatchStrategyT>(
+                makeRefineKernel<GridLayoutT, GridT>(refinementConfig_.order,
+                                                     refinementConfig_.limiter));
+            strategy->registerIDs(rhoId, rhoVId, BId, EtotId);
+            return strategy;
+        }
+
         // Maybe we also need conservative ghost refiners for amr operations, actually quite
         // likely
         void registerGhostComms_(std::unique_ptr<MHDMessengerInfo> const& info)
@@ -618,6 +635,13 @@ namespace amr
             for (std::size_t i = 0; auto const& state : states)
             {
                 auto const totalEnergyOp = makeTotalEnergyRefineOp_(state.rho, state.rhoV);
+                std::vector<CompositeRefinePatchStrategy::strategy_ptr> strategies{
+                    magPatchStrats[i], rhoPatchStrats[i], momentumPatchStrats[i],
+                    totalEnergyPatchStrats[i]};
+                if (auto const internalEnergy = makeInternalEnergyStrategy_(
+                        state.rho, state.rhoV, info->ghostMagnetic[i], state.Etot))
+                    strategies.push_back(internalEnergy);
+
                 stateGhostsRefiners_.addRefiner(
                     info->ghostMagnetic[i],
                     {{.dst         = info->ghostMagnetic[i],
@@ -648,10 +672,7 @@ namespace amr
                       .refineOp    = totalEnergyOp,
                       .timeOp      = fieldTimeOp_,
                       .fillPattern = nonOverwriteFieldFillPattern}},
-                    std::make_shared<CompositeRefinePatchStrategy>(
-                        std::vector<CompositeRefinePatchStrategy::strategy_ptr>{
-                            magPatchStrats[i], rhoPatchStrats[i], momentumPatchStrats[i],
-                            totalEnergyPatchStrats[i]}));
+                    std::make_shared<CompositeRefinePatchStrategy>(std::move(strategies)));
                 ++i;
             }
 
@@ -895,6 +916,8 @@ namespace amr
             = FieldRefinePatchStrategy<VectorFieldDataT, BoundaryManagerT>;
         using MagneticRefinePatchStrategyT
             = MagneticRefinePatchStrategy<VectorFieldDataT, BoundaryManagerT>;
+        using InternalEnergyRefinePatchStrategyT
+            = MHDInternalEnergyRefinePatchStrategy<FieldDataT, VectorFieldDataT>;
         using FieldRefinePatchStrategyList
             = std::vector<std::shared_ptr<FieldRefinePatchStrategyT>>;
         using VectorFieldRefinePatchStrategyList

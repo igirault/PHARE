@@ -162,6 +162,16 @@ instead of being a difference of independently refined quantities. In hybrid run
 to the magnetic field only. Fine values still average to the coarse one, and
 the magnetic field stays divergence-free.
 
+That total energy still contains the magnetic energy of the coarse cells, while
+the fine magnetic field is refined on its own: next to a strong gradient of the
+field, the pressure left in a fine cell can be negative. With a limiter, the
+fine ghost cells of a coarse-fine boundary therefore take another total energy.
+The internal energy :math:`e = E - |\rho v|^2/(2\rho) - B^2/2` of the coarse
+cells is refined with the selected rule, and the kinetic and magnetic energies
+of the refined density, momentum and magnetic field are added to it. The
+pressure of a ghost cell then follows the limited profile of the coarse
+pressure. This is not conservative, which does not matter in ghost cells.
+
 .. plot::
    :include-source: False
    :alt: One dimension. Cell-centred values: three coarse values give two fine values. Node-centred values: a fine node copies a coarse node or averages two.
