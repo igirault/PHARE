@@ -71,6 +71,7 @@ TEST(SlopeRules, LinearDataGivesTheUnlimitedSlope)
         EXPECT_NEAR(monotonizedCentralOf(u), s, tol);
         EXPECT_NEAR(slopeOf<MCGateRule>(u), s, tol);
         EXPECT_NEAR(slopeOf<MCGateRule>(u, 0.), s, tol);
+        EXPECT_NEAR(slopeOf<MinModRule>(u), s, tol);
     }
 }
 
@@ -159,10 +160,66 @@ TEST(SlopeRules, MCGateMatchesTheReference)
         0.0125);
 }
 
+TEST(SlopeRules, MinModIsZeroAtAnExtremum)
+{
+    for (auto const& u : std::vector<std::array<double, 5>>{
+             {0., 1., 2., 1.5, 0.}, {3., 2., 1., 1.2, 5.}, {0., 1., 1., 0., 0.}})
+        EXPECT_EQ(slopeOf<MinModRule>(u), 0.);
+}
+
+
+TEST(SlopeRules, MinModMatchesTheReference)
+{
+    expectTable<MinModRule>({
+        {{0.29999999999999999, 1, 1.25, 2, 2.2000000000000002}, 0.25},
+        {{2, 1.7, 1, 0.90000000000000002, 0.20000000000000001}, -0.099999999999999978},
+        {{1, 1.1000000000000001, 1.5, 1.3999999999999999, 1.2}, 0},
+        {{0.10000000000000001, 0.20000000000000001, 0.40000000000000002, 1.5, 3},
+         0.20000000000000001},
+        {{5, 4, 3.8999999999999999, 3.8500000000000001, 1}, -0.049999999999999822},
+        {{-1, -0.5, 0.25, 0.29999999999999999, 2}, 0.049999999999999989},
+        {{1, 1, 1, 2, 2}, 0},
+        {{0.20000000000000001, -0.29999999999999999, 0.69999999999999996, 0.75,
+          -1.1000000000000001},
+         0.050000000000000044},
+        {{3.5, 3.8999999999999999, 4, 4.4000000000000004, 4.5999999999999996}, 0.10000000000000009},
+    });
+}
+
+
+TEST(SlopeRules, MinModIgnoresTheParameter)
+{
+    std::array<double, 5> const u{3.5, 3.9, 4., 4.4, 4.6};
+    EXPECT_EQ(slopeOf<MinModRule>(u, 0.), slopeOf<MinModRule>(u, 1e300));
+}
+
+
+TEST(SlopeRules, MinModChildrenStayBetweenTheCellAndItsNeighbours)
+{
+    for (auto const& u : std::vector<std::array<double, 5>>{{0., 10., 0.5, 1., 1.},
+                                                            {0., 1., 1.3, 0.4, 0.},
+                                                            {0., 0.05, 0.7, 0.9, 0.},
+                                                            {0., -2., -1., 3., 0.},
+                                                            {0., 1e-12, 1., 1e12, 0.}})
+    {
+        double const s     = slopeOf<MinModRule>(u);
+        double const lower = u[2] - s / 4., upper = u[2] + s / 4.;
+        EXPECT_GE(lower, std::min(u[1], u[2]));
+        EXPECT_LE(lower, std::max(u[1], u[2]));
+        EXPECT_GE(upper, std::min(u[2], u[3]));
+        EXPECT_LE(upper, std::max(u[2], u[3]));
+    }
+}
+
+
 TEST(SlopeRules, RuleDescriptors)
 {
     EXPECT_EQ(MCGateRule::defaultParam, 0.06);
     EXPECT_EQ(MCGateRule::width, 1);
+    EXPECT_TRUE(MCGateRule::takesParam);
+
+    EXPECT_EQ(MinModRule::width, 1);
+    EXPECT_FALSE(MinModRule::takesParam);
 }
 
 

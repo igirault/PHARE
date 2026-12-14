@@ -17,11 +17,13 @@ namespace PHARE::core::refinement
  * u holds the coarse values at offsets -width..+width along one direction (u[width] is the cell
  * being refined). `unlimited` is the slope of the unlimited refinement, (u[+1] - u[-1]) / 2 at
  * order 2; it is an argument so that a rule does not depend on the refinement order. `param` is
- * the rule's runtime parameter, `defaultParam` its value when none is given.
+ * the rule's runtime parameter, `defaultParam` its value when none is given; a rule with
+ * `takesParam` false has none and refuses one.
  */
 template<typename Rule>
 concept SlopeRule = requires(std::array<double, 2 * Rule::width + 1> const& u, double s, double p) {
     { Rule::width } -> std::convertible_to<int>;
+    { Rule::takesParam } -> std::convertible_to<bool>;
     { Rule::defaultParam } -> std::convertible_to<double>;
     { Rule::slope(u, s, p) } -> std::same_as<double>;
 };
@@ -46,6 +48,7 @@ inline double monotonizedCentral(double const dMinus, double const unlimited,
 struct MCGateRule
 {
     static constexpr int width           = 1;
+    static constexpr bool takesParam     = true;
     static constexpr double defaultParam = 0.06;
 
     static double slope(std::array<double, 3> const& u, double unlimited, double param) noexcept
@@ -57,7 +60,25 @@ struct MCGateRule
 };
 
 
+/**
+ * @brief "minmod": the smaller of the two one-sided differences, zero at an extremum, so that the
+ * children stay between the cell and its neighbours along the direction. No parameter.
+ */
+struct MinModRule
+{
+    static constexpr int width           = 1;
+    static constexpr bool takesParam     = false;
+    static constexpr double defaultParam = 0.;
+
+    static double slope(std::array<double, 3> const& u, double, double) noexcept
+    {
+        return MinModLimiter::limit(u[1] - u[0], u[2] - u[1]);
+    }
+};
+
+
 static_assert(SlopeRule<MCGateRule>);
+static_assert(SlopeRule<MinModRule>);
 
 } // namespace PHARE::core::refinement
 

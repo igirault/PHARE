@@ -147,7 +147,11 @@ Along a direction where values sit at cell centres, the two fine values become
 :math:`c_I \mp s/4` with a slope :math:`s` chosen from the neighbours: the
 unlimited slope :math:`(c_{I+1}-c_{I-1})/2` as long as :math:`|s|/4 \le d\,|c_I|`
 (``refinement_limiter_param``, :math:`d = 0.06` by default), the
-monotonized-central slope otherwise.
+monotonized-central slope otherwise. ``refinement_limiter = "minmod"`` always
+takes the smaller of the two one-sided differences,
+:math:`s = \mathrm{minmod}(c_I-c_{I-1},\, c_{I+1}-c_I)`, and zero at an
+extremum: the fine values stay between :math:`c_I` and its neighbours, at the
+price of a flattened smooth extremum. It takes no parameter.
 
 With a limiter, the directions are refined one after the other and the result
 is averaged over the possible orders of the directions. In MHD the total energy
@@ -157,6 +161,16 @@ added: the non-kinetic energy of the fine cells follows a limited profile
 instead of being a difference of independently refined quantities. In hybrid runs the limiter applies
 to the magnetic field only. Fine values still average to the coarse one, and
 the magnetic field stays divergence-free.
+
+That total energy still contains the magnetic energy of the coarse cells, while
+the fine magnetic field is refined on its own: next to a strong gradient of the
+field, the pressure left in a fine cell can be negative. With a limiter, the
+fine ghost cells of a coarse-fine boundary therefore take another total energy.
+The internal energy :math:`e = E - |\rho v|^2/(2\rho) - B^2/2` of the coarse
+cells is refined with the selected rule, and the kinetic and magnetic energies
+of the refined density, momentum and magnetic field are added to it. The
+pressure of a ghost cell then follows the limited profile of the coarse
+pressure. This is not conservative, which does not matter in ghost cells.
 
 .. plot::
    :include-source: False

@@ -165,7 +165,9 @@ TEST(aRefinementConfig, hasNoLimiterWhenTheDictSaysNothing)
 TEST(aRefinementConfig, parsesEveryLimiterName)
 {
     for (auto const& [name, rule] : std::vector<std::pair<std::string, FieldRefinementLimiter>>{
-             {"none", FieldRefinementLimiter::None}, {"mc_gate", FieldRefinementLimiter::MCGate}})
+             {"none", FieldRefinementLimiter::None},
+             {"mc_gate", FieldRefinementLimiter::MCGate},
+             {"minmod", FieldRefinementLimiter::MinMod}})
     {
         EXPECT_EQ(limiterFromName(name), rule);
         EXPECT_EQ(limiterName(rule), name);
@@ -186,12 +188,12 @@ TEST(aRefinementConfig, readsTheLimiterParameterOfMCGate)
 TEST(aRefinementConfig, rejectsAnUnknownLimiterNameAndListsTheKnownOnes)
 {
     PHARE::initializer::PHAREDict dict;
-    dict["simulation"]["AMR"]["refinement"]["limiter"] = std::string{"minmod"};
+    dict["simulation"]["AMR"]["refinement"]["limiter"] = std::string{"superbee"};
     EXPECT_THROW(RefinementConfig::FROM(dict), std::exception);
 
-    auto const what = rejectionOf("minmod");
+    auto const what = rejectionOf("superbee");
     EXPECT_NE(what.find("unknown refinement limiter"), std::string::npos) << what;
-    for (auto const name : {"none", "mc_gate"})
+    for (auto const name : {"none", "mc_gate", "minmod"})
     {
         EXPECT_NE(what.find(name), std::string::npos) << what;
     }
@@ -209,6 +211,14 @@ TEST(aRefinementConfig, rejectsAParameterWithoutALimiter)
 TEST(aRefinementConfig, rejectsANegativeMCGateParameter)
 {
     EXPECT_THROW(configOf("mc_gate", -0.05), std::exception);
+}
+
+
+TEST(aRefinementConfig, rejectsAParameterForMinMod)
+{
+    EXPECT_THROW(configOf("minmod", 0.05), std::exception);
+    auto const minmod = rejectionOf("minmod", 0.05);
+    EXPECT_NE(minmod.find("takes no parameter"), std::string::npos) << minmod;
 }
 
 
@@ -385,6 +395,44 @@ TEST(magneticCompositeRefiner2D, sharedFaceTangentialChildrenAreDivBNeutral)
 
 
 // ----- the whole-coarse-cell round-out -----------------------------------------------------------
+
+// Bx (primal along x, dual along y) across a step along y: with "minmod" no fine face leaves the
+// range of the coarse faces around it, and a linear profile is reproduced
+TEST(magneticMinModRefiner2D, tangentialStepDoesNotOvershootAndLinearProfilesStayExact)
+{
+    std::array<QtyCentering, 2> centering{QtyCentering::primal, QtyCentering::dual};
+
+    auto refine = [&](auto const& value) {
+        Grid2D src{"c", HybridQuantity::Scalar::Bx, 8u, 8u};
+        Grid2D dst{"f", HybridQuantity::Scalar::Bx, std::array<std::uint32_t, 2>{16u, 16u}, NaN};
+        for (std::uint32_t i = 0; i < 8; ++i)
+            for (std::uint32_t j = 0; j < 8; ++j)
+                src(i, j) = value(i, j);
+        auto const kernel = makeMagneticRefineKernel<GridYee2D, Grid2D>(
+            FieldRefinementOrder::Linear, RefinementLimiter{FieldRefinementLimiter::MinMod});
+        kernel->refineBox(src, dst, boxOf<2>({2, 2}, {13, 13}), centering,
+                          boxOf<2>({0, 0}, {15, 15}), boxOf<2>({0, 0}, {7, 7}), ratio2(2));
+        return dst;
+    };
+
+    auto const step = [](double i, double j) { return (j < 4 ? 1. : 10.) + 0.2 * i; };
+    auto const dst  = refine(step);
+    for (std::uint32_t f = 2; f <= 13; ++f)
+        for (std::uint32_t g = 2; g <= 13; ++g)
+        {
+            auto const i = static_cast<double>(f / 2);
+            EXPECT_GE(dst(f, g), 1. + 0.2 * i);
+            EXPECT_LE(dst(f, g), 10. + 0.2 * (i + (f % 2)));
+        }
+
+    auto const linear = [](double i, double j) { return 1.2 - 0.4 * i + 0.7 * j; };
+    auto const ldst   = refine(linear);
+    for (std::uint32_t f = 2; f <= 13; ++f)
+        for (std::uint32_t g = 2; g <= 13; ++g)
+            EXPECT_NEAR(ldst(f, g), linear(f / 2., (g - 0.5) / 2.), 1e-13);
+}
+
+
 
 TEST(coarseCellRoundOut, parityHelpersAreFloorBasedOnNegativeIndices)
 {

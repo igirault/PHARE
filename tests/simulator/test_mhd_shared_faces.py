@@ -37,12 +37,13 @@ refinement_boxes = {"L0": {"B0": Box2D(10, 29)}, "L1": {"B0": Box2D(21, 58)}}
 y_boundaries = {"ylower": {"type": "reflective"}, "yupper": {"type": "open"}}
 
 
-# the periodic domain and the one closed along y without limiter, and the periodic one with the
+# the periodic domain and the one closed along y without limiter, and the periodic one with each
 # refinement limiter
 CASES = [
     {},
     {"domain_boundaries": y_boundaries},
     {"refinement_limiter": "mc_gate"},
+    {"refinement_limiter": "minmod"},
 ]
 
 

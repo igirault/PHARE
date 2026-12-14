@@ -16,7 +16,7 @@ from tests.simulator import SimulatorTest
 
 ph.NO_GUI()
 
-# 3-level tagged 2D MHD rotor with the slope-limited refinement ("mc_gate").
+# 3-level tagged 2D MHD rotor with the slope-limited refinement ("mc_gate", "minmod").
 #
 # The unlimited refinement takes the rotor's refined levels to negative pressure within a few
 # steps; with the slope rule and the total-energy operator the run must complete. It checks
@@ -180,8 +180,8 @@ class MHDRefinementLimitersTest(SimulatorTest):
         # a run that raised leaves its simulation registered: the next case would fail on it
         ph.global_vars.sim = None
 
-    def test_rotor_three_levels(self):
-        limiter = "mc_gate"
+    @data("mc_gate", "minmod")
+    def test_rotor_three_levels(self, limiter):
         diag_dir = f"rotor_limiters_{limiter}"
         self.register_diag_dir_for_cleanup(diag_dir)
         sim = config(diag_dir, refinement_limiter=limiter)
@@ -221,8 +221,9 @@ class MHDRefinementLimitersTest(SimulatorTest):
         ph.global_vars.sim = None
 
     @data(
-        {"refinement_limiter": "minmod"},
+        {"refinement_limiter": "superbee"},
         {"refinement_limiter": "none", "refinement_limiter_param": 0.05},
+        {"refinement_limiter": "minmod", "refinement_limiter_param": 0.05},
         {"refinement_limiter": "mc_gate", "refinement_limiter_param": -0.05},
         {"refinement_limiter": "mc_gate", "refinement_limiter_param": "0.05"},
     )
