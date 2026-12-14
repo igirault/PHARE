@@ -50,17 +50,29 @@ public:
      */
     virtual void operator()(state_type& state, GridLayoutT const& layout, double time)
     {
-        Scratch<value_type> scratch{alloc_size<vecfield_type>(tensor_type::E, layout)};
-        auto potential = view_on<vecfield_type>("external_field_potential", scratch.span(),
-                                                tensor_type::E, layout);
-
-        computePotential(potential, time, layout);
-        curlOnGhostBox(layout, potential, state.B0());
+        computeB0(state.B0(), layout, time);
         if (isTimeDependent())
         {
+            Scratch<value_type> scratch{alloc_size<vecfield_type>(tensor_type::E, layout)};
+            auto potential = potential_(scratch, layout);
             computePotentialTimeDerivative(potential, time, layout);
             curlOnGhostBox(layout, potential, state.dB0dt());
         }
+    }
+
+    /**
+     * @brief fill only the external field B0 at a given time, not its time derivative
+     *
+     * @param B0 the face-centered vecfield receiving the external field
+     * @param layout the current grid layout
+     * @param time the current time
+     */
+    virtual void computeB0(vecfield_type& B0, GridLayoutT const& layout, double time)
+    {
+        Scratch<value_type> scratch{alloc_size<vecfield_type>(tensor_type::E, layout)};
+        auto potential = potential_(scratch, layout);
+        computePotential(potential, time, layout);
+        curlOnGhostBox(layout, potential, B0);
     }
 
     virtual void computePotential(vecfield_type& a0, double time, GridLayoutT const& layout) = 0;
@@ -69,6 +81,14 @@ public:
         = 0;
 
     NO_DISCARD virtual bool isTimeDependent() const = 0;
+
+private:
+    NO_DISCARD static vecfield_type potential_(Scratch<value_type>& scratch,
+                                               GridLayoutT const& layout)
+    {
+        return view_on<vecfield_type>("external_field_potential", scratch.span(), tensor_type::E,
+                                      layout);
+    }
 };
 
 } // namespace PHARE::core
