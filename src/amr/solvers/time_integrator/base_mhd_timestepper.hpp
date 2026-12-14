@@ -5,9 +5,11 @@
 
 #include "core/data/field/field_traits.hpp"
 #include "core/def.hpp"
+#include "core/logger.hpp"
 #include "core/models/quantities/mhd_quantities.hpp"
 #include "core/numerics/godunov_fluxes/godunov_utils.hpp"
 #include "core/utilities/algorithm.hpp"
+
 #include "amr/solvers/time_integrator/euler_using_computed_flux.hpp"
 
 #include <cstddef>
@@ -119,6 +121,7 @@ protected:
     void setButcherFluxes_(MHDModel& model, auto& E, auto& fluxes, auto& sources, auto& level,
                            double const coef = 1.0)
     {
+        PHARE_LOG_SCOPE(1, "butcherFluxes");
         auto& rm = *model.resourcesManager;
         for (auto& _ :
              rm.enumerate(level, butcherFluxes_, butcherE_, butcherSources_, fluxes, E, sources))
@@ -132,6 +135,7 @@ protected:
     void accumulateButcherFluxes_(MHDModel& model, auto& E, auto& fluxes, auto& sources,
                                   auto& level, double const coef = 1.0)
     {
+        PHARE_LOG_SCOPE(1, "butcherFluxes");
         auto& rm = *model.resourcesManager;
         for (auto& _ :
              rm.enumerate(level, butcherFluxes_, butcherE_, butcherSources_, fluxes, E, sources))

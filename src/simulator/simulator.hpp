@@ -25,6 +25,7 @@
 #include "amr/messengers/refinement_config.hpp"
 #include "amr/physical_models/physical_model.hpp"
 #include "amr/resources_manager/resources_manager.hpp"
+#include "amr/scope_timing.hpp"
 #include "amr/tagging/inner_boundary_tag_cap.hpp"
 #include "amr/tagging/tagger_factory.hpp"
 #include "amr/types/amr_types.hpp"
@@ -636,6 +637,7 @@ void Simulator<opts>::initialize()
 template<auto opts>
 double Simulator<opts>::advance()
 {
+    amr::scope_timing::onCoarseStep();
     PHARE_LOG_SCOPE(1, "Simulator::advance");
 
     std::optional<std::string> error = std::nullopt;
@@ -664,10 +666,13 @@ double Simulator<opts>::advance()
             dt_                     = last ? remaining : stable;
         }
 
-        if (last)
-            integrator_->advanceTo(finalTime_);
-        else
-            integrator_->advance(dt_);
+        {
+            PHARE_LOG_SCOPE(1, "Integrator::advanceTo");
+            if (last)
+                integrator_->advanceTo(finalTime_);
+            else
+                integrator_->advance(dt_);
+        }
         ++stepsTaken_;
         currentTime_ = integrator_->currentTime();
     }

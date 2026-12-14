@@ -159,7 +159,7 @@ bool RestartsManager<Writer>::dump(double timeStamp, double timeStep)
     if (!needsWrite_(*restarts_properties_, timeStamp, timeStep, requested))
         return false; // not needed now
 
-    PHARE_LOG_SCOPE(3, "RestartsManager::dump");
+    PHARE_LOG_SCOPE(1, "RestartsManager::dump");
     // the folder is named after the requested time, not timeStamp: timeStamp is the sum of the
     // steps and drifts from it by their rounding, so restart_time=<requested time> finds it. The
     // file keeps timeStamp, the exact time the restarted run starts from.
