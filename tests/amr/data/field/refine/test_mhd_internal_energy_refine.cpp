@@ -38,6 +38,7 @@
 #include <random>
 #include <string>
 #include <type_traits>
+#include <vector>
 
 
 using namespace PHARE::core;
@@ -223,10 +224,15 @@ IBox<dim> interiorFineRegion()
 }
 
 template<std::size_t dim>
-Refiner_t<dim> refinerOf(RefinementLimiter const& limiter)
+using Rebuild = Refiner_t<dim>::Rebuild;
+
+template<std::size_t dim>
+Refiner_t<dim> refinerOf(RefinementLimiter const& limiter,
+                         Rebuild<dim> const rebuild = Rebuild<dim>::everywhere)
 {
     return Refiner_t<dim>{
-        makeRefineKernel<Layout_t<dim>, Grid_t<dim>>(FieldRefinementOrder::Linear, limiter)};
+        makeRefineKernel<Layout_t<dim>, Grid_t<dim>>(FieldRefinementOrder::Linear, limiter),
+        rebuild};
 }
 
 // coarse internal energy: small, positive, with a sharp minimum line
@@ -298,6 +304,101 @@ TYPED_TEST(InternalEnergyRefinerDim, fineInternalEnergyIsTheMCGateRefinementOfTh
 {
     expectFineEnergyFromTheRefinedInternalEnergy<TypeParam::value, refinement::MCGateRule>(
         RefinementLimiter{FieldRefinementLimiter::MCGate});
+}
+
+
+// fine cells given an internal energy that is negative, zero or positive: only the first two are
+// rebuilt, the others keep their total energy bit for bit
+TYPED_TEST(InternalEnergyRefinerDim, rebuildsOnlyTheCellsWithoutAPositivePressure)
+{
+    constexpr std::size_t dim = TypeParam::value;
+    RefinementLimiter const limiter{FieldRefinementLimiter::MinMod};
+
+    State<dim> coarse{nCoarse<dim>}, fine{2 * nCoarse<dim>};
+    randomize(coarse, 5 + dim, 4.);
+    randomize(fine, 29 + dim, 4.);
+    setEtot(coarse, coarseInternalEnergy<dim>);
+
+    auto const given = [](Point_t<dim> const& cell) {
+        int sum = 0;
+        for (std::size_t d = 0; d < dim; ++d)
+            sum += cell[d] * static_cast<int>(d + 1);
+        return sum % 5 == 0 ? -0.01 : (sum % 5 == 1 ? 0. : 0.02);
+    };
+    setEtot(fine, given);
+    // the internal energy the refiner sees, with its own round-off
+    auto const seen
+        = [&](Point_t<dim> const& cell) { return fine.Etot(cell) - fine.nonThermal(cell); };
+
+    State<dim> before{2 * nCoarse<dim>};
+    for_each_point(fine.cells(), [&](auto const& p) {
+        before.Etot(Point_t<dim>{p}) = fine.Etot(Point_t<dim>{p});
+    });
+    std::vector<Point_t<dim>> positive, others;
+    auto const region = interiorFineRegion<dim>();
+    for_each_point(region, [&](auto const& p) {
+        (seen(Point_t<dim>{p}) > 0. ? positive : others).push_back(Point_t<dim>{p});
+    });
+    ASSERT_FALSE(positive.empty());
+    ASSERT_FALSE(others.empty());
+
+    refinerOf<dim>(limiter, Rebuild<dim>::nonPositivePressure)(
+        coarse.fields(), coarse.Etot, fine.fields(), fine.Etot, samraiBox(region),
+        samraiBox(fine.cells()), samraiBox(coarse.cells()), ratio2<dim>());
+
+    auto const refined
+        = PHARE::amr::detail::SweepFill<dim, 2, refinement::MinModRule>::refineRegion(
+            coarseInternalEnergy<dim>, region, allDual<dim>(), limiter.param());
+
+    std::size_t changed = 0;
+    for_each_point(fine.cells(), [&](auto const& p) {
+        Point_t<dim> const cell{p};
+        if (!isIn(cell, region))
+            changed += fine.Etot(cell) != before.Etot(cell);
+    });
+    for (auto const& cell : positive)
+        changed += fine.Etot(cell) != before.Etot(cell);
+    EXPECT_EQ(changed, 0u) << "dim " << dim;
+
+    double worst          = 0.;
+    std::size_t nonFinite = 0;
+    for (auto const& cell : others)
+    {
+        auto const internal = fine.Etot(cell) - fine.nonThermal(cell);
+        nonFinite += !std::isfinite(internal);
+        worst = std::max(worst, std::abs(internal - refined(cell)));
+    }
+    EXPECT_EQ(nonFinite, 0u) << "dim " << dim;
+    EXPECT_LE(worst, 1e-13) << "dim " << dim;
+}
+
+
+// with a positive pressure everywhere nothing is refined: the coarse data is not even read
+TEST(InternalEnergyRefiner, leavesAPositivePressureUntouched)
+{
+    constexpr std::size_t dim = 2;
+    State<dim> coarse{nCoarse<dim>}, fine{2 * nCoarse<dim>};
+    randomize(fine, 41, 4.);
+    setEtot(fine, [](Point_t<dim> const&) { return 0.02; });
+    for (auto& v : coarse.Etot)
+        v = std::numeric_limits<double>::quiet_NaN();
+
+    State<dim> before{2 * nCoarse<dim>};
+    for_each_point(fine.cells(), [&](auto const& p) {
+        before.Etot(Point_t<dim>{p}) = fine.Etot(Point_t<dim>{p});
+    });
+
+    refinerOf<dim>(RefinementLimiter{FieldRefinementLimiter::MinMod},
+                   Rebuild<dim>::nonPositivePressure)(
+        coarse.fields(), coarse.Etot, fine.fields(), fine.Etot,
+        samraiBox(interiorFineRegion<dim>()), samraiBox(fine.cells()), samraiBox(coarse.cells()),
+        ratio2<dim>());
+
+    std::size_t changed = 0;
+    for_each_point(fine.cells(), [&](auto const& p) {
+        changed += fine.Etot(Point_t<dim>{p}) != before.Etot(Point_t<dim>{p});
+    });
+    EXPECT_EQ(changed, 0u);
 }
 
 

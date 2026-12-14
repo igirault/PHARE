@@ -73,6 +73,9 @@ namespace amr
         using BoundaryManagerT  = MHDModel::boundary_manager_type;
         using FieldDataT        = FieldData<GridLayoutT, GridT, core::MHDQuantity::Scalar>;
         using VectorFieldDataT  = TensorFieldData<1, GridLayoutT, GridT, core::MHDQuantity>;
+        using InternalEnergyRefinePatchStrategyT
+            = MHDInternalEnergyRefinePatchStrategy<FieldDataT, VectorFieldDataT>;
+        using InternalEnergyRebuild = InternalEnergyRefinePatchStrategyT::Rebuild;
 
         static constexpr auto dimension = MHDModel::dimension;
 
@@ -588,7 +591,8 @@ namespace amr
 
         CompositeRefinePatchStrategy::strategy_ptr
         makeInternalEnergyStrategy_(std::string const& rhoName, std::string const& rhoVName,
-                                    std::string const& BName, std::string const& EtotName)
+                                    std::string const& BName, std::string const& EtotName,
+                                    InternalEnergyRebuild const rebuild)
         {
             if (refinementConfig_.limiter.rule() == FieldRefinementLimiter::None)
                 return nullptr;
@@ -597,7 +601,8 @@ namespace amr
                 = resourcesManager_->getIDsList(rhoName, rhoVName, BName, EtotName);
             auto strategy = std::make_shared<InternalEnergyRefinePatchStrategyT>(
                 makeRefineKernel<GridLayoutT, GridT>(refinementConfig_.order,
-                                                     refinementConfig_.limiter));
+                                                     refinementConfig_.limiter),
+                rebuild);
             strategy->registerIDs(rhoId, rhoVId, BId, EtotId);
             return strategy;
         }
@@ -638,8 +643,9 @@ namespace amr
                 std::vector<CompositeRefinePatchStrategy::strategy_ptr> strategies{
                     magPatchStrats[i], rhoPatchStrats[i], momentumPatchStrats[i],
                     totalEnergyPatchStrats[i]};
-                if (auto const internalEnergy = makeInternalEnergyStrategy_(
-                        state.rho, state.rhoV, info->ghostMagnetic[i], state.Etot))
+                if (auto const internalEnergy
+                    = makeInternalEnergyStrategy_(state.rho, state.rhoV, info->ghostMagnetic[i],
+                                                  state.Etot, InternalEnergyRebuild::everywhere))
                     strategies.push_back(internalEnergy);
 
                 stateGhostsRefiners_.addRefiner(
@@ -761,10 +767,17 @@ namespace amr
             for (auto const& state : states)
                 items.push_back(
                     {.dst = state.rhoV, .src = state.rhoV, .refineOp = mhdVecFieldRefineOp_});
-            for (auto const& state : states)
+            for (std::size_t j = 0; auto const& state : states)
+            {
                 items.push_back({.dst      = state.Etot,
                                  .src      = state.Etot,
                                  .refineOp = makeTotalEnergyRefineOp_(state.rho, state.rhoV)});
+                if (refinementConfig_.limiter.rule() != FieldRefinementLimiter::None)
+                    strategies.push_back(makeInternalEnergyStrategy_(
+                        state.rho, state.rhoV, info->initMagnetic.at(j), state.Etot,
+                        InternalEnergyRebuild::nonPositivePressure));
+                ++j;
+            }
 
             stateInitRefiners_.addRefiner(
                 info->modelMagnetic, items,
@@ -916,8 +929,6 @@ namespace amr
             = FieldRefinePatchStrategy<VectorFieldDataT, BoundaryManagerT>;
         using MagneticRefinePatchStrategyT
             = MagneticRefinePatchStrategy<VectorFieldDataT, BoundaryManagerT>;
-        using InternalEnergyRefinePatchStrategyT
-            = MHDInternalEnergyRefinePatchStrategy<FieldDataT, VectorFieldDataT>;
         using FieldRefinePatchStrategyList
             = std::vector<std::shared_ptr<FieldRefinePatchStrategyT>>;
         using VectorFieldRefinePatchStrategyList

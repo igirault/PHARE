@@ -172,6 +172,11 @@ of the refined density, momentum and magnetic field are added to it. The
 pressure of a ghost cell then follows the limited profile of the coarse
 pressure. This is not conservative, which does not matter in ghost cells.
 
+On a new or regridded level the fine cells keep the conservative total energy,
+except those where it leaves a pressure that is not positive: these are rebuilt
+from the refined internal energy in the same way. In these cells only, the fine
+total energies no longer average to the coarse one.
+
 .. plot::
    :include-source: False
    :alt: One dimension. Cell-centred values: three coarse values give two fine values. Node-centred values: a fine node copies a coarse node or averages two.

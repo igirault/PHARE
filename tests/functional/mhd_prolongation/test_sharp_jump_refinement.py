@@ -18,6 +18,7 @@ NSTEPS = 12
 DT = 0.2 / (4.0 / DL[0] + 4.0 / DL[1])
 DIAG_DIR = "phare_outputs/mhd_prolongation/sharp_jump"
 LIMITER = "minmod"
+PRESSURE_SCALES = (1.0, 0.1)
 
 
 def inner(x, y):
@@ -76,47 +77,22 @@ def run_simulation(pressure_scale):
     return Run(diag_dir), timestamps
 
 
-def level_ghosts(data):
-    """mask of the cells of the patch data, ghosts included, outside the refined box"""
-    inside = [
-        (index >= 2 * LO) & (index <= 2 * HI + 1)
-        for index in (
-            data.box.lower[d] - data.ghosts_nbr[d] + np.arange(data.dataset.shape[d])
-            for d in range(2)
-        )
-    ]
-    return ~np.outer(*inside)
-
-
-def pressure_per_level(run, time):
-    levels = run.GetMHDP(time, all_primal=False).levels(time)
-    return {
-        ilvl: [patch.patch_datas["mhdP"] for patch in level.patches]
-        for ilvl, level in levels.items()
-    }
-
-
 class SharpJumpRefinementTest(unittest.TestCase):
     def test_refining_a_sharp_jump_keeps_the_pressure_positive(self):
-        run, timestamps = run_simulation(pressure_scale=1.0)
+        for pressure_scale in PRESSURE_SCALES:
+            with self.subTest(pressure_scale=pressure_scale):
+                self._check_positive_pressure(pressure_scale)
+
+    def _check_positive_pressure(self, pressure_scale):
+        run, timestamps = run_simulation(pressure_scale)
         for time in timestamps:
-            levels = pressure_per_level(run, time)
+            levels = run.GetMHDP(time, all_primal=False).levels(time)
             self.assertEqual(len(levels), 2)
-            for patch_datas in levels.values():
-                for data in patch_datas:
-                    pressure = np.asarray(data.dataset[:])
+            for level in levels.values():
+                for patch in level.patches:
+                    pressure = np.asarray(patch.patch_datas["mhdP"].dataset[:])
                     self.assertTrue(np.isfinite(pressure).all(), f"t={time}")
                     self.assertGreater(pressure.min(), 0.0, f"t={time}")
-
-    def test_fine_ghosts_keep_a_positive_pressure_at_a_tenth_of_the_pressure(self):
-        run, timestamps = run_simulation(pressure_scale=0.1)
-        levels = pressure_per_level(run, timestamps[0])
-        self.assertEqual(len(levels), 2)
-        for data in levels[1]:
-            pressure = np.asarray(data.dataset[:])[level_ghosts(data)]
-            self.assertGreater(pressure.size, 0)
-            self.assertTrue(np.isfinite(pressure).all())
-            self.assertGreater(pressure.min(), 0.0)
 
 
 if __name__ == "__main__":
