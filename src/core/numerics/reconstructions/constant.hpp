@@ -1,7 +1,9 @@
 #ifndef CORE_NUMERICS_RECONSTRUCTION_CONSTANT_HPP
 #define CORE_NUMERICS_RECONSTRUCTION_CONSTANT_HPP
 
+
 #include "core/numerics/reconstructions/stencil.hpp"
+
 #include <utility>
 
 namespace PHARE::core

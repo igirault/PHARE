@@ -2,11 +2,11 @@
 #define PHARE_CORE_NUMERICS_FINITE_VOLUME_EULER_HPP
 
 
+#include "core/data/grid/gridlayoutdefs.hpp"
 #include "core/def.hpp"
 #include "core/utilities/constants.hpp"
-#include "core/utilities/meta/for_N.hpp"
 #include "core/utilities/index/index.hpp"
-#include "core/data/grid/gridlayoutdefs.hpp"
+#include "core/utilities/meta/for_N.hpp"
 
 #include <array>
 #include <cstdint>

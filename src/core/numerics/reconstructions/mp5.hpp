@@ -1,8 +1,9 @@
 #ifndef CORE_NUMERICS_RECONSTRUCTION_MP5_HPP
 #define CORE_NUMERICS_RECONSTRUCTION_MP5_HPP
 
-#include "core/numerics/slope_limiters/min_mod.hpp"
 #include "core/numerics/reconstructions/stencil.hpp"
+#include "core/numerics/slope_limiters/min_mod.hpp"
+
 #include <algorithm>
 #include <utility>
 
