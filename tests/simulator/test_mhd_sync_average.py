@@ -193,7 +193,7 @@ class MHDSyncAverageTest(SimulatorTest):
             for qty, keys in (
                 ("rho", ["mhdRho"]),
                 ("rhoV", ["mhdRhoVx", "mhdRhoVy", "mhdRhoVz"]),
-                ("Etot", ["mhdEtot"]),
+                ("P", ["mhdP"]),
             ):
                 for key in keys:
                     levels = level_arrays(
