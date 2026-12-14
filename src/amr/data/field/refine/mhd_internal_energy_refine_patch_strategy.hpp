@@ -27,6 +27,7 @@
 #include <memory>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 namespace PHARE::amr
 {
@@ -41,6 +42,9 @@ namespace PHARE::amr
  * and magnetic field, which must already be refined. The fine pressure then follows the limited
  * profile of the coarse internal energy, whatever the refined magnetic field. Not conservative:
  * the fine total energies do not average to the coarse one.
+ *
+ * Rebuild::everywhere rebuilds every fine cell it is given, Rebuild::nonPositivePressure only
+ * those whose internal energy is not positive, the others keeping their total energy.
  */
 template<typename GridLayoutT, typename GridT>
 class MHDInternalEnergyRefiner
@@ -57,15 +61,18 @@ public:
         std::array<GridT const*, 3> B;
     };
 
-    explicit MHDInternalEnergyRefiner(std::unique_ptr<Kernel_t> kernel)
+    enum class Rebuild { everywhere, nonPositivePressure };
+
+    MHDInternalEnergyRefiner(std::unique_ptr<Kernel_t> kernel, Rebuild const rebuild)
         : kernel_{std::move(kernel)}
+        , rebuild_{rebuild}
     {
     }
 
     NO_DISCARD int coarseStencilWidth() const { return kernel_->coarseStencilWidth(); }
 
     /**
-     * @brief Rebuild `fineEtot` on the cells of `fillBox` (AMR fine cells).
+     * @brief Rebuild `fineEtot` on the cells of `fillBox` (AMR fine cells) selected by Rebuild.
      *
      * `fineGhostBox` and `coarseGhostBox` are the cell ghost boxes of the fine and coarse data.
      * The coarse fields are read on the coarse cells of `fillBox` grown by the stencil width of
@@ -79,9 +86,18 @@ public:
         if (fillBox.empty())
             return;
 
-        auto const fineCells = phare_box_from<dimension>(fillBox);
-        core::for_each_point(fineCells,
-                             [&](auto const& amr) { fineEtot(local_(amr, fineGhostBox)) = nan_; });
+        std::vector<Local_t> rebuilt;
+        core::for_each_point(phare_box_from<dimension>(fillBox), [&](auto const& amr) {
+            auto const cell = local_(amr, fineGhostBox);
+            if (rebuild_ == Rebuild::everywhere
+                or !(fineEtot(cell) - nonThermalEnergy_(fine, cell) > 0.))
+            {
+                fineEtot(cell) = nan_;
+                rebuilt.push_back(cell);
+            }
+        });
+        if (rebuilt.empty())
+            return;
 
         auto coarseCells = fillBox;
         coarseCells.coarsen(ratio);
@@ -100,10 +116,8 @@ public:
         kernel_->refineBox(internalEnergy, fineEtot, fillBox, centering, fineGhostBox,
                            coarseGhostBox, ratio);
 
-        core::for_each_point(fineCells, [&](auto const& amr) {
-            auto const cell = local_(amr, fineGhostBox);
+        for (auto const& cell : rebuilt)
             fineEtot(cell) += nonThermalEnergy_(fine, cell);
-        });
     }
 
 private:
@@ -134,13 +148,15 @@ private:
     }
 
     std::unique_ptr<Kernel_t> kernel_;
+    Rebuild rebuild_;
 };
 
 
 /**
  * @brief Patch strategy applying MHDInternalEnergyRefiner after the refine operators of a
  * schedule: the fine total energy of the registered state is rebuilt on the boxes the schedule
- * refined, once its density, momentum and magnetic field are refined there.
+ * refined, in the cells selected by Rebuild, once its density, momentum and magnetic field are
+ * refined there.
  *
  * It fills no physical boundary and handles the registered state only.
  */
@@ -153,9 +169,10 @@ class MHDInternalEnergyRefinePatchStrategy : public SAMRAI::xfer::RefinePatchStr
 
 public:
     using Kernel_t = Refiner_t::Kernel_t;
+    using Rebuild  = Refiner_t::Rebuild;
 
-    explicit MHDInternalEnergyRefinePatchStrategy(std::unique_ptr<Kernel_t> kernel)
-        : refiner_{std::move(kernel)}
+    MHDInternalEnergyRefinePatchStrategy(std::unique_ptr<Kernel_t> kernel, Rebuild const rebuild)
+        : refiner_{std::move(kernel), rebuild}
     {
     }
 
