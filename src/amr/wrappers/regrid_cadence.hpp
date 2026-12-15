@@ -14,10 +14,12 @@
 //     summed since its last rebuild, exceeds the time one regrid rooted at ilvl takes.
 // The tags are those SAMRAI will refine: PHARE's tagger, isolated tags removed (denoise).
 
+#include "core/def.hpp"
+#include "core/logger.hpp"
+
 #include "phare_mpi.hpp" // IWYU pragma: keep
 
-#include "core/def.hpp"
-
+#include "amr/scope_timing.hpp"
 #include "amr/tagging/tag_cells.hpp"
 #include "amr/utilities/scoped_cell_variable.hpp"
 
@@ -134,6 +136,7 @@ public:
                               std::vector<double> const& regrid_start_time,
                               bool const level_is_coarsest_to_sync) override
     {
+        PHARE_LOG_SCOPE(1, "regridCadence.offer");
         auto const t0 = Clock::now();
         measureCosts_(level_number, level_time, t0);
         auto const probes    = probeLevels_(level_number, level_time);
@@ -146,13 +149,18 @@ public:
         if (auto const root = firstLevelToRebuild_(probes, level_number))
         {
             auto const t1 = Clock::now();
-            gridding_->regridAllFinerLevels(*root, tag_buffer, cycle, level_time, regrid_start_time,
-                                            level_is_coarsest_to_sync);
+            scope_timing::inLevel(*root, [&] {
+                PHARE_LOG_SCOPE(1, "regridCadence.regrid");
+                gridding_->regridAllFinerLevels(*root, tag_buffer, cycle, level_time,
+                                                regrid_start_time, level_is_coarsest_to_sync);
+            });
             regrid_s = secondsBetween_(t1, Clock::now());
             rememberRegridCost_(*root, regrid_s);
             restartAccountingFrom_(*root, level_time);
             measureFreshRatioOfKeptRoot_(*root, probes);
         }
+        else
+            scope_timing::inLevel(level_number, [] { PHARE_LOG_SCOPE(1, "regridCadence.skip"); });
         secondsInProbesAndRegrids_ += probe_s + regrid_s;
     }
 
@@ -185,7 +193,10 @@ private:
     {
         std::vector<LevelProbe> probes(hierarchy_->getMaxNumberOfLevels());
         for (int ilvl = level_number; ilvl <= lastProbed_(); ++ilvl)
-            probes[ilvl] = probe_(ilvl, time);
+            probes[ilvl] = scope_timing::inLevel(ilvl, [&] {
+                PHARE_LOG_SCOPE(1, "regridCadence.probe");
+                return probe_(ilvl, time);
+            });
         return probes;
     }
 

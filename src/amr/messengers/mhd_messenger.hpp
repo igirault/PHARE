@@ -437,6 +437,7 @@ namespace amr
 
             if (hasBody)
             {
+                PHARE_LOG_SCOPE(1, "IB.postSync.activeMask");
                 auto& ibm = *mhdModel.innerBoundaryManager;
                 for (auto& patch :
                      rm.enumerate(fineLevel, syncRho_, syncRhoV_, syncP_, syncActive_, ibm))
@@ -463,8 +464,14 @@ namespace amr
                                       [&](auto&... args) { syncActive_(args...) = notCovered; });
             }
 
-            conservedSynchronizers_.sync(fineNumber);
-            activeSynchronizers_.sync(fineNumber);
+            {
+                PHARE_LOG_SCOPE(1, "postSync.conservedSync");
+                conservedSynchronizers_.sync(fineNumber);
+            }
+            {
+                PHARE_LOG_SCOPE(1, "IB.postSync.activeSync");
+                activeSynchronizers_.sync(fineNumber);
+            }
 
             auto copyCovered = [&](auto const& layout, auto&& coarseEvolved) {
                 layout.evalOnBox(state.rho, [&](auto&... args) {
@@ -520,6 +527,7 @@ namespace amr
 
             if (hasBody)
             {
+                PHARE_LOG_SCOPE(1, "IB.postSync.moments");
                 auto& ibm       = *mhdModel.innerBoundaryManager;
                 auto const& ext = mhdModel.externalFieldManager.state();
                 for (auto& patch :
@@ -548,7 +556,7 @@ namespace amr
             if (!ibm.needsMomentExchange())
                 return;
 
-            PHARE_LOG_SCOPE(3, "MHDMessenger::exchangeInnerBoundaryMoments");
+            PHARE_LOG_SCOPE(1, "IB.exchangeMoments");
 
             auto& rm = *resourcesManager_;
             std::vector<std::vector<double>> saved;
@@ -576,7 +584,7 @@ namespace amr
         // Fills the ghosts of the conserved state (B, rho, rhoV, Etot).
         void fillStateGhosts(MHDStateT& state, level_t const& level, double const fillTime)
         {
-            PHARE_LOG_SCOPE(3, "MHDMessenger::fillStateGhosts");
+            PHARE_LOG_SCOPE(1, "fillStateGhosts");
 
             auto const levelNumber = level.getLevelNumber();
 
@@ -589,6 +597,7 @@ namespace amr
 
         void fillElectricGhosts(VecFieldT& E, level_t const& level, double const fillTime)
         {
+            PHARE_LOG_SCOPE(1, "fillElectricGhosts");
             setNaNsOnVecfieldGhosts(E, level);
             elecGhostsRefiners_.fill(E, level.getLevelNumber(), fillTime);
         }
@@ -597,6 +606,7 @@ namespace amr
         {
             if (!ibElecExchange_)
                 return;
+            PHARE_LOG_SCOPE(1, "IB.fillElectricPatchGhosts");
             setNaNsOnVecfieldGhosts(E, level);
             elecPatchGhostRefiners_.fill(E, level.getLevelNumber(), fillTime);
         }
