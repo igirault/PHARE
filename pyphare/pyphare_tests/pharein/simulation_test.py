@@ -860,6 +860,29 @@ class TestInnerBoundary(unittest.TestCase):
         self.assertEqual(dp.written[f"{base}/density"], 3.0)
         self.assertNotIn(f"{base}/pressure", dp.written)
 
+    def test_inner_boundary_fixed_pressure_is_accepted(self):
+        ib = self.body(condition_type="fixed-pressure")
+        del ib["density"]
+        sim = self.simulation(inner_boundary=ib)
+        dp = RecordingPopulator()
+        sim.inner_boundary.populate_dict(dp)
+        base = "simulation/inner_boundary"
+        self.assertEqual(dp.written[f"{base}/condition_type"], "fixed-pressure")
+        self.assertEqual(dp.written[f"{base}/pressure"], 0.25)
+        self.assertNotIn(f"{base}/density", dp.written)
+
+    def test_inner_boundary_floating_state_is_accepted(self):
+        ib = self.body(condition_type="floating-state")
+        del ib["density"]
+        del ib["pressure"]
+        sim = self.simulation(inner_boundary=ib)
+        dp = RecordingPopulator()
+        sim.inner_boundary.populate_dict(dp)
+        base = "simulation/inner_boundary"
+        self.assertEqual(dp.written[f"{base}/condition_type"], "floating-state")
+        self.assertNotIn(f"{base}/density", dp.written)
+        self.assertNotIn(f"{base}/pressure", dp.written)
+
     def test_inner_boundary_field_aligned_is_accepted(self):
         sim = self.simulation(inner_boundary=self.body(condition_type="field-aligned"))
         dp = RecordingPopulator()
@@ -1035,6 +1058,18 @@ class TestInnerBoundary(unittest.TestCase):
         del ib["density"]
         with self.assertRaisesRegex(ValueError, "density"):
             self.simulation(inner_boundary=ib)
+
+    def test_inner_boundary_fixed_pressure_rejects_density(self):
+        with self.assertRaisesRegex(ValueError, "does not take 'density'"):
+            self.simulation(inner_boundary=self.body(condition_type="fixed-pressure"))
+
+    def test_inner_boundary_floating_state_rejects_density_and_pressure(self):
+        for key in ("density", "pressure"):
+            ib = self.body(condition_type="floating-state")
+            del ib[key]
+            other = "pressure" if key == "density" else "density"
+            with self.assertRaisesRegex(ValueError, f"does not take '{other}'"):
+                self.simulation(inner_boundary=ib)
 
     def test_no_inner_boundary_by_default(self):
         self.assertIsNone(self.simulation().inner_boundary)

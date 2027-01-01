@@ -154,19 +154,20 @@ public:
         auto const typeName = ibDict["condition_type"].template to<std::string>();
         auto const condType = getInnerBoundaryConditionTypeFromString(typeName);
 
-        if (condType == InnerBoundaryConditionType::FixedDensity)
-        {
-            if (!ibDict.contains("density"))
-                throw std::runtime_error("inner_boundary: fixed-density requires density");
-            if (ibDict.contains("pressure"))
-                throw std::runtime_error("inner_boundary: fixed-density does not take pressure");
-        }
-        else if (!ibDict.contains("density") || !ibDict.contains("pressure"))
-            throw std::runtime_error("inner_boundary: " + typeName
-                                     + " requires density and pressure");
-        FixedStateValues const fixedState{
-            ibDict["density"].template to<double>(),
-            ibDict.contains("pressure") ? ibDict["pressure"].template to<double>() : 0.0};
+        bool const floating = condType == InnerBoundaryConditionType::FloatingState;
+        bool const takesDensity
+            = !floating and condType != InnerBoundaryConditionType::FixedPressure;
+        bool const takesPressure
+            = !floating and condType != InnerBoundaryConditionType::FixedDensity;
+
+        auto const prescribed = [&](std::string const& key, bool const takes) {
+            if (ibDict.contains(key) != takes)
+                throw std::runtime_error("inner_boundary: " + typeName
+                                         + (takes ? " requires " : " does not take ") + key);
+            return takes ? ibDict[key].template to<double>() : 0.0;
+        };
+        FixedStateValues const fixedState{prescribed("density", takesDensity),
+                                          prescribed("pressure", takesPressure)};
 
         SafeStateValues safe{};
         if (ibDict.contains("inactive_safe_state"))

@@ -241,6 +241,61 @@ TEST(InnerBoundaryManager, fixedDensityExchangesOnlyEnergy)
     EXPECT_FALSE(mgr->needsMomentExchange(MHDQuantity::Vector::rhoV));
 }
 
+TEST(InnerBoundaryManager, fixedPressureTakesOnlyPressure)
+{
+    auto dict                                = sphereDict();
+    dict["inner_boundary"]["condition_type"] = std::string{"fixed-pressure"};
+    EXPECT_THROW(Manager::create(dict, {}, {}, adiabaticIndex), std::runtime_error);
+    dict["inner_boundary"]["pressure"] = 1.0;
+    EXPECT_NE(Manager::create(dict, {}, {}, adiabaticIndex), nullptr);
+    dict["inner_boundary"]["density"] = 1.0;
+    EXPECT_THROW(Manager::create(dict, {}, {}, adiabaticIndex), std::runtime_error);
+}
+
+TEST(InnerBoundaryManager, fixedPressureExchangesOnlyDensity)
+{
+    auto dict                                = sphereDict();
+    dict["inner_boundary"]["condition_type"] = std::string{"fixed-pressure"};
+    dict["inner_boundary"]["pressure"]       = 1.0;
+    auto mgr = Manager::create(dict, {MHDQuantity::Scalar::rho, MHDQuantity::Scalar::Etot1},
+                               {MHDQuantity::Vector::rhoV}, adiabaticIndex);
+    ASSERT_NE(mgr, nullptr);
+    EXPECT_TRUE(mgr->needsMomentExchange());
+    EXPECT_TRUE(mgr->needsMomentExchange(MHDQuantity::Scalar::rho));
+    EXPECT_FALSE(mgr->needsMomentExchange(MHDQuantity::Scalar::Etot1));
+    EXPECT_FALSE(mgr->needsMomentExchange(MHDQuantity::Vector::rhoV));
+}
+
+TEST(InnerBoundaryManager, floatingStateNeedsNeitherDensityNorPressure)
+{
+    auto dict                                = sphereDict();
+    dict["inner_boundary"]["condition_type"] = std::string{"floating-state"};
+    EXPECT_NE(Manager::create(dict, {}, {}, adiabaticIndex), nullptr);
+}
+
+TEST(InnerBoundaryManager, floatingStateRejectsDensityAndPressure)
+{
+    for (std::string const key : {"density", "pressure"})
+    {
+        auto dict                                = sphereDict();
+        dict["inner_boundary"]["condition_type"] = std::string{"floating-state"};
+        dict["inner_boundary"][key]              = 1.0;
+        EXPECT_THROW(Manager::create(dict, {}, {}, adiabaticIndex), std::runtime_error);
+    }
+}
+
+TEST(InnerBoundaryManager, floatingStateExchangesDensityAndEnergy)
+{
+    auto dict                                = sphereDict();
+    dict["inner_boundary"]["condition_type"] = std::string{"floating-state"};
+    auto mgr = Manager::create(dict, {MHDQuantity::Scalar::rho, MHDQuantity::Scalar::Etot1},
+                               {MHDQuantity::Vector::rhoV}, adiabaticIndex);
+    ASSERT_NE(mgr, nullptr);
+    EXPECT_TRUE(mgr->needsMomentExchange(MHDQuantity::Scalar::rho));
+    EXPECT_TRUE(mgr->needsMomentExchange(MHDQuantity::Scalar::Etot1));
+    EXPECT_FALSE(mgr->needsMomentExchange(MHDQuantity::Vector::rhoV));
+}
+
 TEST(InnerBoundaryManager, fixedStateDoesNotNeedMomentExchange)
 {
     auto dict                          = sphereDict();
@@ -522,6 +577,52 @@ TEST(InnerBoundaryManager, fixedDensityGhostPressureMirrorsInterior)
     EXPECT_GT(checked, 0u);
 }
 
+TEST(InnerBoundaryManager, floatingStateGhostsMirrorDensityAndPressureAtRest)
+{
+    ManagerFixture fix{{}, InnerBoundaryConditionType::FloatingState};
+    auto const& layout = fix.layout;
+    TestStateStorage st{layout};
+
+    constexpr double vx = 0.3, b1y = 1.0;
+    auto const rhoAt = [](double x, double y) { return 3.0 + 0.1 * x - 0.05 * y; };
+    auto const PAt   = [](double x, double y) { return 2.0 - 0.04 * x + 0.06 * y; };
+
+    fillVec(st.rhoV, {0., 0., 0.});
+    fillVec(st.B1, {0., b1y, 0.});
+    layout.evalOnGhostBox(st.rho, [&](auto... args) {
+        MeshIndex<2> const idx{args...};
+        auto const xy = layout.cellCenteredCoordinates(
+            layout.localToAMR(Point<int, 2>{static_cast<int>(args)...}));
+        double const rho = rhoAt(xy[0], xy[1]);
+        double const P   = PAt(xy[0], xy[1]);
+
+        st.rho(idx)                = rho;
+        st.P(idx)                  = P;
+        st.rhoV(Component::X)(idx) = rho * vx;
+        st.Etot1(idx)              = eosPToEtot1(adiabaticIndex, rho, vx, 0., 0., 0., b1y, 0., P);
+    });
+
+    fix.manager.applyToMoments(layout, InnerBCContext<TestStateStorage>{st, st, 0.0, 0.0});
+
+    auto const& ghosts = fix.manager.getMeshData().getGhostDataFromCentering(
+        layout.centering(MHDQuantity::Scalar::rho));
+    std::size_t checked = 0;
+    for (auto const& g : ghosts)
+    {
+        MeshIndex<2> const idx{g.index[0], g.index[1]};
+        for (auto c : {Component::X, Component::Y, Component::Z})
+            EXPECT_NEAR(st.rhoV(c)(idx), 0.0, eps);
+        if (!g.mirrorIsInterpolable)
+            continue;
+        ++checked;
+        EXPECT_NEAR(st.rho(idx), rhoAt(g.mirrorPoint[0], g.mirrorPoint[1]), 1e-10);
+        auto const P_g
+            = eosEtot1ToP(adiabaticIndex, st.rho(idx), 0., 0., 0., 0., b1y, 0., st.Etot1(idx));
+        EXPECT_NEAR(P_g, PAt(g.mirrorPoint[0], g.mirrorPoint[1]), 1e-10);
+    }
+    EXPECT_GT(checked, 0u);
+}
+
 struct EdgeSphereFixture
 {
     static constexpr double rho = 1.0, vx = 0.3, P = 0.5, b1y = 1.0;
@@ -557,6 +658,23 @@ struct EdgeSphereFixture
     TestStateStorage st;
 };
 
+TEST(InnerBoundaryManager, fixedPressureEnergyIsPrescribedOnEveryGhostAndDensityMirrored)
+{
+    EdgeSphereFixture f{InnerBoundaryConditionType::FixedPressure};
+    ASSERT_GT(f.nonInterpolable(), 0u);
+    f.fix.manager.applyToMoments(f.fix.layout,
+                                 InnerBCContext<TestStateStorage>{f.st, f.st, 0.0, 0.0});
+
+    double const expected = eosPToEtot1(adiabaticIndex, EdgeSphereFixture::rho, 0., 0., 0., 0.,
+                                        EdgeSphereFixture::b1y, 0., ManagerFixture::pressure);
+    for (auto const& g : f.ghosts())
+    {
+        MeshIndex<2> const idx{g.index[0], g.index[1]};
+        EXPECT_NEAR(f.st.rho(idx), EdgeSphereFixture::rho, 1e-10);
+        EXPECT_NEAR(f.st.Etot1(idx), expected, 1e-10);
+    }
+}
+
 TEST(InnerBoundaryManager, markSetsNaNOnlyOnUncomputedEnergyGhosts)
 {
     EdgeSphereFixture f{InnerBoundaryConditionType::FixedDensity};
@@ -572,6 +690,25 @@ TEST(InnerBoundaryManager, markSetsNaNOnlyOnUncomputedEnergyGhosts)
         MeshIndex<2> const idx{g.index[0], g.index[1]};
         EXPECT_EQ(std::isnan(f.st.Etot1(idx)), !g.mirrorIsInterpolable);
         EXPECT_EQ(f.st.rho(idx), EdgeSphereFixture::rho);
+        EXPECT_EQ(f.st.rhoV(Component::X)(idx), EdgeSphereFixture::rho * EdgeSphereFixture::vx);
+    }
+}
+
+TEST(InnerBoundaryManager, floatingStateMarksUncomputedDensityAndEnergyGhosts)
+{
+    EdgeSphereFixture f{InnerBoundaryConditionType::FloatingState};
+    auto const n = f.nonInterpolable();
+    ASSERT_GT(n, 0u);
+
+    std::vector<double> saved;
+    f.fix.manager.markUncomputedMoments(f.fix.layout, f.st, saved);
+
+    EXPECT_EQ(saved.size(), 2 * n);
+    for (auto const& g : f.ghosts())
+    {
+        MeshIndex<2> const idx{g.index[0], g.index[1]};
+        EXPECT_EQ(std::isnan(f.st.rho(idx)), !g.mirrorIsInterpolable);
+        EXPECT_EQ(std::isnan(f.st.Etot1(idx)), !g.mirrorIsInterpolable);
         EXPECT_EQ(f.st.rhoV(Component::X)(idx), EdgeSphereFixture::rho * EdgeSphereFixture::vx);
     }
 }

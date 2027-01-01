@@ -21,6 +21,8 @@ def parse_args(argv):
     parser.add_argument("--under-resolved", action="store_true")
     parser.add_argument("--wenoz", action="store_true")
     parser.add_argument("--fixed-density", action="store_true")
+    parser.add_argument("--fixed-pressure", action="store_true")
+    parser.add_argument("--floating-state", action="store_true")
     parser.add_argument("--field-aligned", action="store_true")
     parser.add_argument("--antisymmetric-e", action="store_true")
     parser.add_argument("--flux-tube", action="store_true")
@@ -72,6 +74,8 @@ variant = "_".join(
         ("under_resolved", ARGS.under_resolved),
         ("wenoz", ARGS.wenoz),
         ("fixed_density", ARGS.fixed_density),
+        ("fixed_pressure", ARGS.fixed_pressure),
+        ("floating_state", ARGS.floating_state),
         ("field_aligned", ARGS.field_aligned),
         ("antisymmetric_e", ARGS.antisymmetric_e),
         ("flux_tube", ARGS.flux_tube),
@@ -107,6 +111,13 @@ def inner_boundary():
     }
     if ARGS.fixed_density:
         ib["condition_type"] = "fixed-density"
+        del ib["pressure"]
+    if ARGS.fixed_pressure:
+        ib["condition_type"] = "fixed-pressure"
+        del ib["density"]
+    if ARGS.floating_state:
+        ib["condition_type"] = "floating-state"
+        del ib["density"]
         del ib["pressure"]
     if ARGS.field_aligned:
         ib["condition_type"] = "field-aligned"

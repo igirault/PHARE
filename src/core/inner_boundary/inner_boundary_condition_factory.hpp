@@ -19,13 +19,21 @@
 
 namespace PHARE::core
 {
-enum class InnerBoundaryConditionType { FixedState, FixedDensity, FieldAligned };
+enum class InnerBoundaryConditionType {
+    FixedState,
+    FixedDensity,
+    FixedPressure,
+    FloatingState,
+    FieldAligned
+};
 
 inline InnerBoundaryConditionType getInnerBoundaryConditionTypeFromString(std::string const& name)
 {
     static std::unordered_map<std::string, InnerBoundaryConditionType> const typeMap{
         {"fixed-state", InnerBoundaryConditionType::FixedState},
         {"fixed-density", InnerBoundaryConditionType::FixedDensity},
+        {"fixed-pressure", InnerBoundaryConditionType::FixedPressure},
+        {"floating-state", InnerBoundaryConditionType::FloatingState},
         {"field-aligned", InnerBoundaryConditionType::FieldAligned},
     };
     auto it = typeMap.find(name);
@@ -103,6 +111,14 @@ public:
                 registerFixedDensity_(scalarQuantities, vectorQuantities, scalarBCs, vectorBCs,
                                       gamma, fixedState);
                 break;
+            case InnerBoundaryConditionType::FixedPressure:
+                registerFixedPressure_(scalarQuantities, vectorQuantities, scalarBCs, vectorBCs,
+                                       gamma, fixedState);
+                break;
+            case InnerBoundaryConditionType::FloatingState:
+                registerFloatingState_(scalarQuantities, vectorQuantities, scalarBCs, vectorBCs,
+                                       gamma);
+                break;
             case InnerBoundaryConditionType::FieldAligned:
                 registerFieldAligned_(scalarQuantities, vectorQuantities, scalarBCs, vectorBCs,
                                       gamma, fixedState, parallelVelocity);
@@ -158,6 +174,32 @@ private:
             if (qty == PhysicalQuantityT::Scalar::Etot1)
                 scalarBCs[qty] = std::make_unique<TotalEnergyFromPressure<FieldT>>(
                     std::make_unique<Neumann<FieldT>>(), gamma);
+    }
+
+    static void registerFloatingState_(std::vector<scalar_qty> const& scalars,
+                                       std::vector<vector_qty> const& vectors,
+                                       scalar_bc_map_type& scalarBCs, vector_bc_map_type& vectorBCs,
+                                       double gamma)
+    {
+        registerFixedDensity_(scalars, vectors, scalarBCs, vectorBCs, gamma, FixedStateValues{});
+        registerNeumannDensity_(scalars, scalarBCs);
+    }
+
+    static void registerFixedPressure_(std::vector<scalar_qty> const& scalars,
+                                       std::vector<vector_qty> const& vectors,
+                                       scalar_bc_map_type& scalarBCs, vector_bc_map_type& vectorBCs,
+                                       double gamma, FixedStateValues const& fixedState)
+    {
+        registerFixedState_(scalars, vectors, scalarBCs, vectorBCs, gamma, fixedState);
+        registerNeumannDensity_(scalars, scalarBCs);
+    }
+
+    static void registerNeumannDensity_(std::vector<scalar_qty> const& scalars,
+                                        scalar_bc_map_type& scalarBCs)
+    {
+        for (auto const qty : scalars)
+            if (qty == PhysicalQuantityT::Scalar::rho)
+                scalarBCs[qty] = std::make_unique<Neumann<FieldT>>();
     }
 
     static void registerFixedState_(std::vector<scalar_qty> const& scalars,

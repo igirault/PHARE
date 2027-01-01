@@ -22,7 +22,13 @@ def parse_args(argv):
     parser.add_argument(
         "--inner-condition",
         default="fixed-state",
-        choices=("fixed-state", "field-aligned"),
+        choices=(
+            "fixed-state",
+            "fixed-density",
+            "fixed-pressure",
+            "floating-state",
+            "field-aligned",
+        ),
     )
     parser.add_argument(
         "--electric-field", default="zero", choices=("zero", "antisymmetric")
@@ -197,8 +203,16 @@ def config():
                 if ARGS.inner_condition == "field-aligned"
                 else {}
             ),
-            "density": rho_in,
-            "pressure": p_in,
+            **(
+                {"density": rho_in}
+                if ARGS.inner_condition not in ("fixed-pressure", "floating-state")
+                else {}
+            ),
+            **(
+                {"pressure": p_in}
+                if ARGS.inner_condition not in ("fixed-density", "floating-state")
+                else {}
+            ),
             "inactive_safe_state": {"density": rho_in, "pressure": p_wind},
         },
         domain_boundaries={

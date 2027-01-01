@@ -4,7 +4,18 @@ from dataclasses import dataclass
 
 from pyphare.core import phare_utilities
 
-_condition_types = ("fixed-state", "fixed-density", "field-aligned")
+_condition_types = (
+    "fixed-state",
+    "fixed-density",
+    "fixed-pressure",
+    "floating-state",
+    "field-aligned",
+)
+_not_taken = {
+    "fixed-density": ("pressure",),
+    "fixed-pressure": ("density",),
+    "floating-state": ("density", "pressure"),
+}
 _shapes = ("sphere",)
 _electric_fields = ("zero", "antisymmetric")
 _parallel_velocities = ("zero-gradient", "flux-tube", "zero-normal")
@@ -72,7 +83,7 @@ class InnerBoundary:
     name: str
     center: tuple
     radius: float
-    density: float
+    density: float | None
     pressure: float | None
     safe_state: InactiveSafeState
     shape: str = "sphere"
@@ -91,7 +102,8 @@ class InnerBoundary:
         dp.add_string(f"{base}/parallel_velocity", self.parallel_velocity)
         dp.add_array_as_vector(f"{base}/center", list(self.center))
         dp.add_double(f"{base}/radius", self.radius)
-        dp.add_double(f"{base}/density", self.density)
+        if self.density is not None:
+            dp.add_double(f"{base}/density", self.density)
         if self.pressure is not None:
             dp.add_double(f"{base}/pressure", self.pressure)
         if self.max_level is not None:
@@ -159,16 +171,14 @@ def resolve_inner_boundary(ndim, **kwargs):
         raise ValueError(f"Error: invalid inner_boundary keys {sorted(unknown)}")
 
     condition_type = ib.get("condition_type", "fixed-state")
-    required = ["name", "shape", "center", "radius", "density"]
-    if condition_type != "fixed-density":
-        required.append("pressure")
-    for key in required:
-        if key not in ib:
+    not_taken = _not_taken.get(condition_type, ())
+    for key in ("name", "shape", "center", "radius", "density", "pressure"):
+        if key not in ib and key not in not_taken:
             raise ValueError(f"Error: inner_boundary requires '{key}'")
-    if condition_type == "fixed-density" and "pressure" in ib:
-        raise ValueError(
-            "Error: inner_boundary condition_type 'fixed-density' does not take 'pressure'"
-        )
+        if key in ib and key in not_taken:
+            raise ValueError(
+                f"Error: inner_boundary condition_type '{condition_type}' does not take '{key}'"
+            )
 
     if ib["shape"] not in _shapes:
         raise ValueError(
@@ -213,7 +223,7 @@ def resolve_inner_boundary(ndim, **kwargs):
         name=str(ib["name"]),
         center=center,
         radius=_positive("radius", ib["radius"]),
-        density=_positive("density", ib["density"]),
+        density=_positive("density", ib["density"]) if "density" in ib else None,
         pressure=_positive("pressure", ib["pressure"]) if "pressure" in ib else None,
         safe_state=_resolve_safe_state(ib.get("inactive_safe_state", {})),
         condition_type=condition_type,
